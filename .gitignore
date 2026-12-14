@@ -1,0 +1,11 @@
+config.json
+*.local.*
+results/
+.env*
+*.key
+*.pem
+*.log
+*.zip
+*.orax
+*.exe
+!ora-p3.exe

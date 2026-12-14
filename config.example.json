@@ -1,0 +1,20 @@
+{
+  "cli": "codeagent",
+  "desktop": "",
+  "cliArgs": [
+    "acp"
+  ],
+  "timeoutSec": 45,
+  "cancelSec": 5,
+  "rounds": 3,
+  "allowReal": false,
+  "privateModel": "",
+  "companyModel": "",
+  "realConfigDir": "",
+  "gateway": "http://127.0.0.1:25430",
+  "management": "http://127.0.0.1:25431",
+  "wslDistro": "",
+  "wslStart": "bundled",
+  "wslLedger": "bundled",
+  "wslStop": "bundled"
+}

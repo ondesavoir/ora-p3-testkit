@@ -1,0 +1,401 @@
+package main
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"runtime"
+	"strings"
+	"time"
+)
+
+type client struct {
+	in       io.Writer
+	messages chan Row
+	seq      int
+	tools    int
+	chunks   int
+}
+
+func as(v any) Row     { r, _ := v.(Row); return r }
+func str(v any) string { s, _ := v.(string); return s }
+func (c *client) read(out io.Reader) {
+	defer close(c.messages)
+	scan := bufio.NewScanner(out)
+	scan.Buffer(make([]byte, 65536), 4<<20)
+	for scan.Scan() {
+		var v Row
+		if json.Unmarshal(scan.Bytes(), &v) == nil && v != nil {
+			select {
+			case c.messages <- v:
+			case <-time.After(2 * time.Second):
+				return
+			}
+		}
+	}
+}
+func (c *client) call(ctx context.Context, method string, p Row, after time.Duration) (Row, string) {
+	c.seq++
+	id := c.seq
+	enc := json.NewEncoder(c.in)
+	if enc.Encode(Row{"jsonrpc": "2.0", "id": id, "method": method, "params": p}) != nil {
+		return nil, "PIPE"
+	}
+	var timer <-chan time.Time
+	if after > 0 {
+		timer = time.After(after)
+	}
+	cancelled := false
+	for {
+		select {
+		case <-ctx.Done():
+			return nil, "TIMEOUT"
+		case <-timer:
+			timer = nil
+			cancelled = true
+			if enc.Encode(Row{"jsonrpc": "2.0", "method": "session/cancel", "params": Row{"sessionId": p["sessionId"]}}) != nil {
+				return nil, "CANCEL_PIPE"
+			}
+		case v, ok := <-c.messages:
+			if !ok {
+				return nil, "CLI_EXIT"
+			}
+			if v["method"] != nil {
+				if v["method"] == "session/update" {
+					switch as(as(v["params"])["update"])["sessionUpdate"] {
+					case "tool_call":
+						c.tools++
+					case "agent_message_chunk":
+						c.chunks++
+					}
+				}
+				if v["id"] != nil {
+					reply := Row{"jsonrpc": "2.0", "id": v["id"], "error": Row{"code": -32601, "message": "unsupported by test host"}}
+					if v["method"] == "session/request_permission" {
+						delete(reply, "error")
+						reply["result"] = Row{"outcome": Row{"outcome": "cancelled"}}
+					}
+					enc.Encode(reply)
+				}
+				continue
+			}
+			if fmt.Sprint(v["id"]) != fmt.Sprint(id) {
+				continue
+			}
+			if v["error"] != nil {
+				return nil, "RPC_ERROR"
+			}
+			r := as(v["result"])
+			if r == nil {
+				return nil, "BAD_RESULT"
+			}
+			if after > 0 && !cancelled {
+				return r, "EARLY_REPLY"
+			}
+			return r, ""
+		}
+	}
+}
+func options(m string) []Row {
+	return []Row{{"id": "model", "category": "model", "name": "Model", "type": "select", "currentValue": m, "options": []Row{{"name": "Test", "value": m}}}}
+}
+func current(r Row) string {
+	if a, ok := r["configOptions"].([]any); ok {
+		for _, x := range a {
+			v := as(x)
+			if v["id"] == "model" || v["category"] == "model" {
+				return str(v["currentValue"])
+			}
+		}
+	}
+	return str(as(r["models"])["currentModelId"])
+}
+func number(r Row, names ...string) int {
+	for _, k := range names {
+		if v, ok := r[k].(float64); ok && v >= 0 && v <= 1e12 && float64(int(v)) == v {
+			return int(v)
+		}
+	}
+	return -1
+}
+func usage(r Result, u Row, i int) int {
+	sum := 0
+	found := false
+	for _, keys := range [][]string{{"input", "inputTokens", "input_tokens"}, {"output", "outputTokens", "output_tokens"}, {"read", "cachedReadTokens", "cached_read_tokens", "cacheReadInputTokens"}, {"write", "cachedWriteTokens", "cached_write_tokens", "cacheCreationInputTokens"}, {"reason", "reasoningTokens", "reasoning_tokens", "thoughtTokens"}} {
+		v := number(u, keys[1:]...)
+		if v >= 0 {
+			found = true
+			r.fact(fmt.Sprintf("%s%d", keys[0], i), v)
+			if keys[0] != "reason" {
+				sum += v
+			}
+		}
+	}
+	total := number(u, "totalTokens", "total_tokens", "total")
+	if total < 0 && found {
+		total = sum
+	}
+	if total >= 0 {
+		r.fact(fmt.Sprintf("t%d", i), total)
+	}
+	return total
+}
+
+var safeArg = regexp.MustCompile("^[A-Za-z0-9_./:=+@,-]+$")
+
+func launch(ctx context.Context, c Config, id, dir string) (*exec.Cmd, string) {
+	if id == "SELF" {
+		exe, _ := os.Executable()
+		return exec.CommandContext(ctx, exe, "--fixture-cli"), ""
+	}
+	path, e := exec.LookPath(c.CLI)
+	if e != nil {
+		return nil, "CLI_NOT_FOUND"
+	}
+	path, _ = filepath.Abs(path)
+	args := append([]string{}, c.CLIArgs...)
+	if id == "USERONLY" {
+		args = append(args, "--setting-sources", "user")
+	}
+	for _, pair := range [][2]string{{"--appId", "ORA_CODEAGENT_APP_ID"}, {"--apiKey", "ORA_CODEAGENT_APP_API_KEY"}} {
+		if v := os.Getenv(pair[1]); v != "" {
+			args = append(args, pair[0], v)
+		}
+	}
+	if runtime.GOOS == "windows" && (strings.EqualFold(filepath.Ext(path), ".bat") || strings.EqualFold(filepath.Ext(path), ".cmd")) {
+		if strings.ContainsAny(path, "%!&|^<>\r\n") {
+			return nil, "WRAPPER_PATH"
+		}
+		for _, arg := range args {
+			if !safeArg.MatchString(arg) {
+				return nil, "WRAPPER_ARGS"
+			}
+		}
+		return batchCommand(ctx, path, args), ""
+	}
+	return exec.CommandContext(ctx, path, args...), ""
+}
+func acp(ctx context.Context, c Config, id string) Result {
+	real := id == "LIVE" || id == "SWITCH" || id == "AUTH"
+	if real && (!c.AllowReal || c.RealConfigDir == "" || !filepath.IsAbs(c.RealConfigDir)) {
+		return skip(id, "REAL_DISABLED")
+	}
+	if real {
+		if st, e := os.Stat(c.RealConfigDir); e != nil || !st.IsDir() {
+			return skip(id, "PROFILE_MISSING")
+		}
+	}
+	if real && id != "AUTH" && !strings.HasPrefix(c.PrivateModel, "config/") {
+		return skip(id, "MODEL_REQUIRED")
+	}
+	if id == "SWITCH" && !strings.HasPrefix(c.CompanyModel, "w3/") {
+		return skip(id, "MODEL_REQUIRED")
+	}
+	root, e := os.MkdirTemp("", "ora-p3-")
+	if e != nil {
+		return fail(id, "TEMP")
+	}
+	defer os.RemoveAll(root)
+	dir := filepath.Join(root, "empty")
+	cfg := filepath.Join(root, "config")
+	os.Mkdir(dir, 0700)
+	os.Mkdir(cfg, 0700)
+	mock := newMock(id)
+	defer mock.close()
+	if real {
+		cfg = c.RealConfigDir
+	} else {
+		s := Row{"provider": "config", "model": "config/p3-local", "enterprise": Row{"mainModel": "p3-local", "apiBaseUrl": mock.url + "/v1", "apiKey": "local-fixture"}}
+		if !writeConfig(cfg, s) {
+			return fail(id, "CONFIG_WRITE")
+		}
+		if id == "PROJECT" || id == "USERONLY" {
+			folder := filepath.Join(dir, ".cac")
+			os.Mkdir(folder, 0700)
+			if !writeConfig(folder, Row{"model": "config/p3-project"}) {
+				return fail(id, "CONFIG_WRITE")
+			}
+		}
+	}
+	cmd, why := launch(ctx, c, id, dir)
+	if why != "" {
+		return fail(id, why)
+	}
+	cmd.Dir = dir
+	cmd.Cancel = func() error { stopProcess(cmd); return nil }
+	baseEnv := []string{}
+	for _, pair := range os.Environ() {
+		k, _, _ := strings.Cut(pair, "=")
+		if !strings.HasPrefix(strings.ToUpper(k), "P3_") && !strings.HasPrefix(strings.ToUpper(k), "ORA_CODEAGENT_APP_") {
+			baseEnv = append(baseEnv, pair)
+		}
+	}
+	cmd.Env = append(baseEnv, "CODEAGENT3_CONFIG_DIR="+cfg, "CODEAGENT3_ACP_SUBAGENT_CHANNEL=true")
+	if !real {
+		cmd.Env = append(cmd.Env, "HOME="+root, "USERPROFILE="+root)
+	}
+	in, e := cmd.StdinPipe()
+	if e != nil {
+		return fail(id, "PIPE")
+	}
+	out, e := cmd.StdoutPipe()
+	if e != nil {
+		return fail(id, "PIPE")
+	}
+	if cmd.Start() != nil {
+		return fail(id, "SPAWN")
+	}
+	defer func() { in.Close(); stopProcess(cmd); cmd.Wait() }()
+	a := client{in: in, messages: make(chan Row, 128)}
+	go a.read(out)
+	init, err := a.call(ctx, "initialize", Row{"protocolVersion": 1, "clientCapabilities": Row{}}, 0)
+	if err != "" {
+		return fail(id, "INIT_"+err)
+	}
+	if number(init, "protocolVersion") != 1 {
+		return fail(id, "PROTOCOL")
+	}
+	r := pass(id)
+	if id == "INIT" {
+		return r
+	}
+	session, err := a.call(ctx, "session/new", Row{"cwd": dir, "mcpServers": []string{}}, 0)
+	if err != "" {
+		return fail(id, "SESSION_"+err)
+	}
+	sid := str(session["sessionId"])
+	if sid == "" {
+		return fail(id, "NO_SESSION")
+	}
+	model := current(session)
+	if id == "AUTH" {
+		return review(id, "SESSION_ONLY")
+	}
+	if id == "PROJECT" || id == "USERONLY" {
+		if model == "config/p3-project" {
+			return review(id, "PROJECT_OVERRIDE")
+		}
+		if model != "config/p3-local" {
+			return review(id, "UNCONFIRMED_MODEL")
+		}
+		return r
+	}
+	if !real && model != "config/p3-local" {
+		return fail(id, "LOCAL_MODEL_NOT_CONFIRMED")
+	}
+	n := 1
+	if id == "MULTI" || id == "LIVE" || id == "SELF" {
+		n = c.Rounds
+	}
+	if id == "SWITCH" {
+		n = 3
+	}
+	last := -1
+	reset := false
+	missing := false
+	for i := 1; i <= n; i++ {
+		if real {
+			desired := c.PrivateModel
+			if id == "SWITCH" && i == 2 {
+				desired = c.CompanyModel
+			}
+			if model != desired {
+				changed, err := a.call(ctx, "session/set_config_option", Row{"sessionId": sid, "configId": "model", "value": desired}, 0)
+				if err != "" || current(changed) != desired {
+					return fail(id, "SWITCH_NOT_CONFIRMED").fact("step", i)
+				}
+				model = desired
+				r.Facts["switches"]++
+			}
+		}
+		delay := time.Duration(0)
+		if strings.Contains(" BADKEY FORBID ERROR HANG IDLE REFUSE ", " "+id+" ") {
+			delay = time.Duration(c.CancelSec) * time.Second
+		}
+		t := time.Now()
+		v, err := a.call(ctx, "session/prompt", Row{"sessionId": sid, "prompt": []Row{{"type": "text", "text": "Reply only OK. Do not use tools or access files."}}}, delay)
+		r.fact("turn_ms"+fmt.Sprint(i), int(time.Since(t).Milliseconds())).fact("requests", int(mock.calls.Load())).fact("tools", a.tools).fact("chunks", a.chunks)
+		if a.tools > 0 {
+			r.Status = "FAIL"
+			r.Code = "UNEXPECTED_TOOL"
+			return r
+		}
+		if delay > 0 {
+			if id != "REFUSE" && mock.calls.Load() == 0 {
+				r.Status = "FAIL"
+				r.Code = "NO_LOCAL_REQUEST"
+				return r
+			}
+			if err == "EARLY_REPLY" || err == "RPC_ERROR" {
+				r.Status = "CHECK"
+				r.Code = "EARLY_OR_ERROR"
+				return r
+			}
+			if err != "" || v["stopReason"] != "cancelled" {
+				r.Status = "FAIL"
+				r.Code = "CANCEL_UNCONFIRMED"
+				return r
+			}
+			r.fact("cancel_ack_ms", int((time.Since(t) - delay).Milliseconds()))
+			if id == "REFUSE" {
+				r.Status = "CHECK"
+				r.Code = "REFUSAL_UNOBSERVED"
+			}
+			return r
+		}
+		if err != "" {
+			r.Status = "FAIL"
+			r.Code = "PROMPT_" + err
+			return r
+		}
+		if v["stopReason"] != "end_turn" {
+			r.Status = "CHECK"
+			r.Code = "UNEXPECTED_STOP"
+			return r
+		}
+		if !real && mock.calls.Load() < int64(i) {
+			return fail(id, "NO_LOCAL_REQUEST")
+		}
+		total := usage(r, as(v["usage"]), i)
+		if total < 0 {
+			missing = true
+		}
+		if last >= 0 && total >= 0 && total < last {
+			reset = true
+		}
+		last = total
+	}
+	if a.chunks == 0 {
+		return fail(id, "NO_OUTPUT")
+	}
+	if missing {
+		r.Status = "CHECK"
+		r.Code = "USAGE_MISSING"
+	} else if reset {
+		r.Status = "CHECK"
+		r.Code = "COUNTER_DECREASE"
+	} else if id == "MULTI" || id == "SELF" {
+		if last == 17*n {
+			r.Code = "CUMULATIVE_SAMPLE"
+		} else if last == 17 {
+			r.Code = "PER_TURN_SAMPLE"
+		} else {
+			r.Status = "CHECK"
+			r.Code = "COMPARE_USAGE"
+		}
+	} else if real {
+		r.Status = "CHECK"
+		r.Code = "COMPARE_USAGE"
+	}
+	return r
+}
+func writeConfig(dir string, s Row) bool {
+	b, _ := json.Marshal(s)
+	return os.WriteFile(filepath.Join(dir, "settings.json"), b, 0600) == nil
+}

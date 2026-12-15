@@ -171,3 +171,29 @@ REAP_HANG 和 REAP_IDLE 各取消一次。默认观察 300 秒，使用原有 ob
 - CLI 声明支持会话关闭才发送 session/close。close_supported=0 表示跳过。close_ok=1 表示收到了成功回复，closed_open 为随后等待 2 秒的结果。
 - pre_exit_open 为关闭 CLI 标准输入之前的采样。exited_open 和 post_exit_open 分别为进程退出时和 1 秒后的采样。此时模拟服务仍运行。forced=1 表示等待 4 秒仍未退出，工具强制终止了本次启动的测试进程。请结合 exit_ok 判断。
 - CHECK 可表示残留、证据不足或仅在关闭会话或退出后观察到清理。观察窗口有限，不能据此推断永久泄漏。HTTP 处理器结束也不能证明上游实际计费已停止。
+
+## v1.0.5 W3 回复与用量
+
+关闭旧程序，执行 `git pull --ff-only` 和 `.\start.cmd`。沿用已通过 AUTH 的配置。需要 allowReal 为 true、已登录的 realConfigDir 和完整 companyModel（w3/ 前缀）。两个切换用例还需要 privateModel（config/ 前缀）。建议 timeoutSec 设为 180，覆盖一个用例的完整三轮。无需 P3_MODEL_KEY、WSL 或本地网关。
+
+在“W3 回复与用量”中逐项点击，避免重复收费。每项单独启动 CLI 和新会话，最多三轮，不受 rounds 影响。整组最多主动发送九轮，CLI 可能另发辅助请求。只使用获准的测试身份和额度。
+
+1. W3_ONLY 连续三轮 W3。若出现 SWITCH_NOT_CONFIRMED 或 REPLY_UNVERIFIED，先保留该项结果，检查登录及模型可用性。
+2. W3_FIRST 按 W3、私有、W3 顺序检查切回 W3 后的读数。
+3. SWITCH_VERIFY 按私有、W3、私有顺序复测。重点对照第二轮的 r2_match、r2_end、r2_delta 和 input2、output2。
+
+每轮都要求模型拼接两段随机字符串。工具只核对同一会话 agent_message_chunk 中的文本，忽略首尾空白。回复不匹配时提前结束，额外解释、格式变化或缺少文本都可能导致未匹配。未匹配不能直接证明模型不可用。模型冲突、切换无法确认或意外工具调用也会停止。逐轮回复和用量检查已内置在上述三项中，无需额外发送提示。
+
+| 字段 | 含义 |
+|---|---|
+| rN_w3、rN_selected | 目标是否为 W3、ACP 是否已确认该选择。首轮及未切换时可沿用当前选择 |
+| rN_match、rN_end | 随机答案是否精确匹配、是否正常 end_turn |
+| verified、w3_verified | 通过回复与结束检查的总轮数及其中 W3 轮数 |
+| rN_usage、rN_missing、rN_null、rN_empty、rN_invalid | result.usage 是对象、缺字段、显式 null、空对象或存在非法值 |
+| tN、inputN、outputN、readN、writeN、reasonN | 仅记录识别到的非负整数。tN 只取显式总量，不用分量累加补齐 |
+| rN_delta | 相邻显式总量之差，缺失则省略。跨模型或单轮计数时不能直接当作本轮消耗 |
+| rN_updates、rN_context_used | 本轮收到的 usage_update 数和最后一次可读的 used，单独记录上下文使用情况 |
+
+REPLY_VERIFIED 表示三轮回复验证完成且显式总量为正并逐轮增加。CHECK 时对照各轮数据。USAGE_INCOMPLETE 表示用量或总量不完整，ZERO_TOTAL 表示明确为零，TOTAL_UNCHANGED 表示相邻总量相同，COUNTER_DECREASE 表示读数下降。相同值也可能来自相同的单轮消耗。只有服务端路由记录和计量证据才能最终确认实际提供方与扣费。
+
+选择“L3 · 仅当前组”，在公司规定范围内审核后仅分享获准的文本。报告不含随机题目、原始回复、模型 ID、会话 ID 或凭据。

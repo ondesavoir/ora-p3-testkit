@@ -16,6 +16,7 @@ import (
 )
 
 type client struct {
+	probe     *replyProbe
 	probeSID  string
 	titleHits int
 	trace     *timeline
@@ -79,6 +80,9 @@ func (c *client) call(ctx context.Context, method string, p Row, after time.Dura
 			if v["method"] != nil {
 				if v["method"] == "session/update" {
 					c.capture(v)
+					if c.probe != nil {
+						c.probe.capture(as(v["params"]))
+					}
 					switch as(as(v["params"])["update"])["sessionUpdate"] {
 					case "tool_call":
 						c.tools++
@@ -185,7 +189,7 @@ func launch(ctx context.Context, c Config, id, dir string) (*exec.Cmd, string) {
 	return exec.CommandContext(ctx, path, args...), ""
 }
 func acp(ctx context.Context, c Config, id string) (out Result) {
-	real := id == "LIVE" || id == "SWITCH" || id == "AUTH"
+	real := verifyCase(id) || id == "LIVE" || id == "SWITCH" || id == "AUTH"
 	if real && (!c.AllowReal || c.RealConfigDir == "" || !filepath.IsAbs(c.RealConfigDir)) {
 		return skip(id, "REAL_DISABLED")
 	}
@@ -194,10 +198,10 @@ func acp(ctx context.Context, c Config, id string) (out Result) {
 			return skip(id, "PROFILE_MISSING")
 		}
 	}
-	if real && id != "AUTH" && !strings.HasPrefix(c.PrivateModel, "config/") {
+	if real && id != "AUTH" && id != "W3_ONLY" && (!strings.HasPrefix(c.PrivateModel, "config/") || c.PrivateModel == "config/") {
 		return skip(id, "MODEL_REQUIRED")
 	}
-	if id == "SWITCH" && !strings.HasPrefix(c.CompanyModel, "w3/") {
+	if (verifyCase(id) || id == "SWITCH") && (!strings.HasPrefix(c.CompanyModel, "w3/") || c.CompanyModel == "w3/") {
 		return skip(id, "MODEL_REQUIRED")
 	}
 	root, e := os.MkdirTemp("", "ora-p3-")
@@ -314,6 +318,9 @@ func acp(ctx context.Context, c Config, id string) (out Result) {
 			return r
 		}
 		model = state.id
+	}
+	if verifyCase(id) {
+		return a.verify(ctx, c, sid, state, r)
 	}
 	if splitCase(id) {
 		return a.split(ctx, mock, sid, r, c)

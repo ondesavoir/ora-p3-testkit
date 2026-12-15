@@ -27,6 +27,10 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 func testCLI() {
+	if mode := os.Getenv("TEST_VERIFY"); mode != "" {
+		simulateVerify(mode)
+		return
+	}
 	if style := os.Getenv("TEST_PAIR"); style != "" {
 		simulatedPair(style)
 		return

@@ -22,7 +22,7 @@ import (
 	"time"
 )
 
-const version = "1.0.4"
+const version = "1.0.5"
 
 //go:embed index.html
 var page string
@@ -120,7 +120,7 @@ func main() {
 	s.Serve(l)
 }
 
-const cases = "SCALE_HANG SCALE_IDLE REAP_HANG REAP_IDLE SPLIT_OK SPLIT_AUX SPLIT_MAIN BILL7 BILL13 TAIL_HANG TAIL_IDLE SELF ENV CLI DESKTOP WSL INIT MOCK MULTI PROJECT USERONLY BADKEY FORBID ERROR HANG IDLE REFUSE LIVE SWITCH USAGE AUTH GATE SLA CHAT LEDGER ROUNDTRIP START STOP"
+const cases = "W3_ONLY W3_FIRST SWITCH_VERIFY SCALE_HANG SCALE_IDLE REAP_HANG REAP_IDLE SPLIT_OK SPLIT_AUX SPLIT_MAIN BILL7 BILL13 TAIL_HANG TAIL_IDLE SELF ENV CLI DESKTOP WSL INIT MOCK MULTI PROJECT USERONLY BADKEY FORBID ERROR HANG IDLE REFUSE LIVE SWITCH USAGE AUTH GATE SLA CHAT LEDGER ROUNDTRIP START STOP"
 
 func api(c Config, base, key string) http.Handler {
 	var mu sync.Mutex
@@ -151,7 +151,7 @@ func api(c Config, base, key string) http.Handler {
 			return
 		}
 		defer mu.Unlock()
-		if strings.Contains(" LIVE SWITCH USAGE AUTH CHAT ROUNDTRIP START STOP ", " "+id+" ") && r.Header.Get("X-Confirm") != "yes" {
+		if strings.Contains(" W3_ONLY W3_FIRST SWITCH_VERIFY LIVE SWITCH USAGE AUTH CHAT ROUNDTRIP START STOP ", " "+id+" ") && r.Header.Get("X-Confirm") != "yes" {
 			http.Error(w, "confirmation needed", 403)
 			return
 		}

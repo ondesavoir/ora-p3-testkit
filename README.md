@@ -81,7 +81,7 @@ notepad config.json
 | CLI_NOT_FOUND / SPAWN / WRAPPER_ARGS | 确认路径、启动方式、包装器参数和企业应用许可 |
 | INIT_CLI_EXIT / INIT_RPC_ERROR | 核对 CLI 的 acp 入口、版本和应用握手要求 |
 | LOCAL_NOT_LISTED / LOCAL_UNVERIFIED / NO_LOCAL_REQUEST | 检查模型 ID、配置来源和 CLI 对本机 OpenAI 兼容服务的支持 |
-| EARLY_OR_ERROR | 错误提前返回，未能确认取消路径。分别核对请求次数、耗时和 CLI 日志 |
+| EARLY_RESULT / EARLY_RPC_ERROR | 在取消前返回，未能确认取消路径。分别核对请求次数、耗时和 CLI 日志 |
 | CANCEL_UNCONFIRMED | 未收到 cancelled 结果。检查 CLI 内部重试是否仍在运行 |
 | WSL_FAILED | 运行 wsl --list --verbose，再用 lab.cmd；查看内网专用实验目录的 lab.log |
 | RECONCILE | 核对测试范围、拨测剔除、缺失用量、队列补发。不能重复计算私有来源 |
@@ -107,3 +107,28 @@ go build -trimpath -buildvcs=false -ldflags="-s -w" -o ora-p3.exe .
 - bare 表示收到短名称，resolved 表示可唯一还原。local、project、other_config、company、other、missing 仅表示分类，不会输出原始名称。local_listed 表示存在本机候选。
 - select=1 表示向临时会话发起本机模型选择，after_ 表示选择后的回报。LOCAL_SELECT_UNCONFIRMED 表示选择响应仍未确认模型。MODEL_CONFLICT 或 MODEL_AMBIGUOUS 表示不同来源冲突或多个候选同名，此时不向模型发起提示。
 - requests 为本机模拟服务观测到的请求数。对照 PROJECT 和 USERONLY 的分类可以判断项目设置是否影响本轮选择。不能由 UNCONFIRMED_MODEL 直接判定配置覆盖或用量错误。
+
+## v1.0.2 请求时间线与取消后复测
+
+更新前先关闭旧程序。在仓库中执行 `git pull --ff-only`，再运行 `.\start.cmd`。旧配置不必替换。建议先执行轻量诊断，再执行故障注入。分别选择 **L3 · 仅当前组**，检查预览后按公司规定复制。无需开启真实服务。
+
+### 请求发生在哪个阶段
+
+点击“查看”可见本机模拟端的 HTTP 时间线。L1 不含时间线，L2、L3 最多展示每项前 32 个请求，超出数量在 trace_omitted 中。仅统计本机模拟服务接到的 Chat Completions POST，未覆盖 CLI 的所有网络活动。请求体仅用于内存中统计结构，不记录原始提示、回复、请求头、用户、模型名或会话 ID。
+
+```text
+#2 T1 25..42ms n2 sample m3 u1 tools0 s1 http200
+```
+
+- #2 表示按到达顺序排列的第二条请求。T1 表示到达时测试宿主正在进行第一轮；T0 表示首次提示前，故障用例中的 T2 表示进入恢复阶段。该标记不证明 CLI 内部的请求归属。
+- 起止时间以首次提示为零点；若启动期间已有请求，则从首条请求计时。open 表示采集截止时处理尚未结束。n2 表示同时有两个 HTTP 处理器在途，peak 是整个用例的峰值。毫秒取整导致的相同时间不能单独证明并发。
+- sample / resume 表示最后一条用户消息包含工具固定测试提示或恢复标记。other 未命中，unknown 缺少可识别消息。m、u 和 tools 分别统计消息、用户消息、工具定义数。工具实际调用另看主行 tools。s1 为流式，s0 非流式，s-1 未声明。http0 表示未发响应头。IDLE 会先发 200 再停顿。
+- 结构特征只能辅助归因。不要仅凭请求数推断重试、标题生成或实际扣费。
+
+### 401、403 与取消
+
+- EARLY_RESULT 是在发出取消前收到 ACP 结果，EARLY_RPC_ERROR 是提前收到 JSON-RPC 错误。它们保持 CHECK。stop_ 开头的字段仅报告已知结束类别。usage_missing、usage_unknown、usage_zero、usage_nonzero 分别表示无用量对象、无可解析计数、全零和非零。
+- cancel_ms 是发送取消的相对时刻。cancel_ack_ms 从实际发出取消计到收到原轮次 cancelled 结果。active_cancel、active_ack、active_end 分别为发送时、确认时、观察结束时仍在途的 HTTP 请求数。new_after_cancel 和 new_after_ack 均统计到观察结束，前者包括后者。late_updates 是观察期间同一会话的迟到更新数。
+- 收到取消确认后默认观察 2000 ms。可在 config.json 设置 observeMS（200–15000）。timeoutSec 包含 CLI 启动、初始化、原轮次、观察和恢复。测试宿主主动发取消，不能据此确认插件自动降级。
+- 观察后在原会话发送一条固定恢复提示，仅带恢复标记的本机请求返回正常内容。resume_hits 为标记命中数，resume_chunks 为恢复期间新增的 ACP 消息块数。收到正常结束、观察到输出和恢复标记才记录 resume_ok=1。故障用例主行 requests 仍按第一轮结束时计数。未确认取消时不追加恢复轮。
+- RESIDUAL_HTTP 表示取消后仍有新请求或观察结束仍有在途请求，即使恢复成功也保留 CHECK。REFUSE 先关闭监听，确认取消后尝试在同端口恢复，无法观测原始拒连次数，保留 CHECK。RESTORE_BIND_FAILED 表示端口不能重新绑定。若 CLI 改写或省略固定标记，恢复请求可能无法识别。

@@ -16,6 +16,7 @@ import (
 )
 
 type client struct {
+	trace     *timeline
 	update    Row
 	updateSID string
 	in        io.Writer
@@ -63,6 +64,9 @@ func (c *client) call(ctx context.Context, method string, p Row, after time.Dura
 		case <-timer:
 			timer = nil
 			cancelled = true
+			if c.trace != nil {
+				c.trace.markCancel()
+			}
 			if enc.Encode(Row{"jsonrpc": "2.0", "method": "session/cancel", "params": Row{"sessionId": p["sessionId"]}}) != nil {
 				return nil, "CANCEL_PIPE"
 			}
@@ -99,6 +103,9 @@ func (c *client) call(ctx context.Context, method string, p Row, after time.Dura
 			r := as(v["result"])
 			if r == nil {
 				return nil, "BAD_RESULT"
+			}
+			if cancelled && r["stopReason"] == "cancelled" && c.trace != nil {
+				c.trace.markAck()
 			}
 			if after > 0 && !cancelled {
 				return r, "EARLY_REPLY"
@@ -175,7 +182,7 @@ func launch(ctx context.Context, c Config, id, dir string) (*exec.Cmd, string) {
 	}
 	return exec.CommandContext(ctx, path, args...), ""
 }
-func acp(ctx context.Context, c Config, id string) Result {
+func acp(ctx context.Context, c Config, id string) (out Result) {
 	real := id == "LIVE" || id == "SWITCH" || id == "AUTH"
 	if real && (!c.AllowReal || c.RealConfigDir == "" || !filepath.IsAbs(c.RealConfigDir)) {
 		return skip(id, "REAL_DISABLED")
@@ -202,6 +209,7 @@ func acp(ctx context.Context, c Config, id string) Result {
 	os.Mkdir(cfg, 0700)
 	mock := newMock(id)
 	defer mock.close()
+
 	if real {
 		cfg = c.RealConfigDir
 	} else {
@@ -238,7 +246,7 @@ func acp(ctx context.Context, c Config, id string) Result {
 	if e != nil {
 		return fail(id, "PIPE")
 	}
-	out, e := cmd.StdoutPipe()
+	stdout, e := cmd.StdoutPipe()
 	if e != nil {
 		return fail(id, "PIPE")
 	}
@@ -246,8 +254,11 @@ func acp(ctx context.Context, c Config, id string) Result {
 		return fail(id, "SPAWN")
 	}
 	defer func() { in.Close(); stopProcess(cmd); cmd.Wait() }()
-	a := client{in: in, messages: make(chan Row, 128)}
-	go a.read(out)
+	a := client{trace: &mock.trace, in: in, messages: make(chan Row, 128)}
+	if !real {
+		defer func() { mock.trace.snapshot(&out) }()
+	}
+	go a.read(stdout)
 	start := time.Now()
 	init, err := a.call(ctx, "initialize", Row{"protocolVersion": 1, "clientCapabilities": Row{}}, 0)
 	if err != "" {
@@ -325,8 +336,9 @@ func acp(ctx context.Context, c Config, id string) Result {
 		if strings.Contains(" BADKEY FORBID ERROR HANG IDLE REFUSE ", " "+id+" ") {
 			delay = time.Duration(c.CancelSec) * time.Second
 		}
+		mock.trace.beginTurn(i)
 		t := time.Now()
-		v, err := a.call(ctx, "session/prompt", Row{"sessionId": sid, "prompt": []Row{{"type": "text", "text": "Reply only OK. Do not use tools or access files."}}}, delay)
+		v, err := a.call(ctx, "session/prompt", Row{"sessionId": sid, "prompt": []Row{{"type": "text", "text": samplePrompt}}}, delay)
 		r.fact("turn_ms"+fmt.Sprint(i), int(time.Since(t).Milliseconds())).fact("requests", int(mock.calls.Load())).fact("tools", a.tools).fact("chunks", a.chunks)
 		if a.tools > 0 {
 			r.Status = "FAIL"
@@ -334,27 +346,7 @@ func acp(ctx context.Context, c Config, id string) Result {
 			return r
 		}
 		if delay > 0 {
-			if id != "REFUSE" && mock.calls.Load() == 0 {
-				r.Status = "FAIL"
-				r.Code = "NO_LOCAL_REQUEST"
-				return r
-			}
-			if err == "EARLY_REPLY" || err == "RPC_ERROR" {
-				r.Status = "CHECK"
-				r.Code = "EARLY_OR_ERROR"
-				return r
-			}
-			if err != "" || v["stopReason"] != "cancelled" {
-				r.Status = "FAIL"
-				r.Code = "CANCEL_UNCONFIRMED"
-				return r
-			}
-			r.fact("cancel_ack_ms", int((time.Since(t) - delay).Milliseconds()))
-			if id == "REFUSE" {
-				r.Status = "CHECK"
-				r.Code = "REFUSAL_UNOBSERVED"
-			}
-			return r
+			return a.fault(ctx, mock, sid, r, v, err, time.Duration(c.ObserveMS)*time.Millisecond)
 		}
 		if err != "" {
 			r.Status = "FAIL"

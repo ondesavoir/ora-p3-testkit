@@ -22,7 +22,7 @@ import (
 	"time"
 )
 
-const version = "1.0.1"
+const version = "1.0.2"
 
 //go:embed index.html
 var page string
@@ -33,19 +33,22 @@ var defaults []byte
 type Config struct {
 	CLI, Desktop                                                 string
 	CLIArgs                                                      []string
-	TimeoutSec, CancelSec, Rounds                                int
+	ObserveMS, TimeoutSec, CancelSec, Rounds                     int
 	AllowReal                                                    bool
 	RealConfigDir, PrivateModel, CompanyModel                    string
 	Gateway, Management, WSLDistro, WSLStart, WSLLedger, WSLStop string
 }
 type Result struct {
+	Trace            []RequestEvent `json:",omitempty"`
 	ID, Status, Code string
 	MS               int64
 	Facts            map[string]int64
 }
 type Row = map[string]any
 
-func result(id, status, code string) Result  { return Result{id, status, code, 0, map[string]int64{}} }
+func result(id, status, code string) Result {
+	return Result{ID: id, Status: status, Code: code, Facts: map[string]int64{}}
+}
 func (r Result) fact(k string, v int) Result { r.Facts[k] = int64(v); return r }
 func fail(id, why string) Result             { return result(id, "FAIL", why) }
 func pass(id string) Result                  { return result(id, "PASS", "OK") }
@@ -60,6 +63,9 @@ func load() (c Config) {
 		if e != nil || d.Decode(&c) != nil || d.Decode(new(any)) != io.EOF {
 			log.Fatal("Invalid config.json. Compare with config.example.json.")
 		}
+	}
+	if c.ObserveMS < 200 || c.ObserveMS > 15000 {
+		log.Fatal("observeMS must be 200..15000")
 	}
 	if c.TimeoutSec < 5 || c.TimeoutSec > 300 || c.CancelSec < 1 || c.CancelSec >= c.TimeoutSec || c.Rounds < 2 || c.Rounds > 10 || len(c.CLIArgs) == 0 || c.CLIArgs[0] != "acp" {
 		log.Fatal("Invalid timeoutSec/cancelSec/rounds/cliArgs")

@@ -2,17 +2,20 @@
 <title>Ora · P3 联调台</title>
 <style>
 *{box-sizing:border-box}body{margin:0;background:#f4f6f8;color:#192d38;font:14px/1.6 "Segoe UI","Microsoft YaHei",sans-serif}header{background:#102935;color:white}header div,main{max-width:1340px;margin:auto;padding:20px 4%}header div,.row,.bar{display:flex;align-items:center;gap:10px;flex-wrap:wrap}header strong{font-size:19px}header span{color:#b6e9dc}small,.muted{color:#63757d}h1{font-size:26px;margin:12px 0 4px}h2{font-size:16px;margin:0 0 10px}p{margin:6px 0 13px}button,select{font:inherit;cursor:pointer;background:white;border:1px solid #ccd7da;border-radius:7px;padding:6px 11px;color:#224453}button:hover{border-color:#038771;color:#00765f}button:disabled{opacity:.52;cursor:default}.primary{color:white;background:#00765f;border-color:#00765f}.primary:hover{color:white;background:#005a48}.bar{margin:18px 0}.grow{flex:1}.layout{display:grid;grid-template-columns:minmax(0,1.7fr) minmax(300px,1fr);gap:20px}.card{background:white;border:1px solid #dde4e7;border-radius:13px;padding:18px;margin-bottom:16px}.row{border-top:1px solid #e8edef;padding:11px 0}.row b{font-weight:600}.row small{display:block}.row button{padding:4px 9px}.tag{font:600 12px monospace;border-radius:6px;background:#f1f4f6;color:#536473;padding:4px 6px}.PASS{background:#dbf5e9;color:#096148}.FAIL{background:#ffebeb;color:#a32c33}.CHECK{background:#fff2d4;color:#8b5600}.selected{background:#f2faf8}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#f1f5f6;padding:12px;max-height:40vh;overflow:auto;font:13px/1.6 Consolas,monospace;border-radius:8px}.sticky{position:sticky;top:12px;align-self:start}.hint{padding:10px 14px;border-left:3px solid #d59b41;background:#fff7e7}#msg{color:#006b5a}details{margin:8px 0}summary{cursor:pointer}label{display:block;margin:10px 0}#counts{font-weight:600}button:focus-visible{outline:3px solid #66cabb}@media(max-width:920px){.layout{display:block}.sticky{position:static}}
+
+.waterfall{display:grid;grid-template-columns:92px minmax(60px,1fr) 130px;gap:7px 10px;align-items:center;font:12px/1.6 Consolas,monospace;margin:10px 0}.track{height:12px;background:#edf1f5;border-radius:4px;position:relative}.span{display:block;position:absolute;min-width:3px;height:100%;border-radius:4px;background:#187c71}.span.warn{background:#bc6212}.span.resume{background:#406dc4}.axis{font-size:12px;display:flex;justify-content:space-between;color:#52636a}#timeline[hidden]{display:none}
 </style>
-<header><div><strong>Ora / P3 联调台</strong><div class="grow"></div><span>● 本机运行　·　v1.0.1</span></div></header>
+<header><div><strong>Ora / P3 联调台</strong><div class="grow"></div><span>● 本机运行　·　v1.0.2</span></div></header>
 <main><h1>联调检查</h1><p class="muted">先运行本地自测。测试命令和报告不会自动上传。关闭终端可停止控制台。</p>
 <div class="bar"><select id="mode"><option>工具自测</option><option>轻量诊断</option><option>故障注入</option><option>真机与用量</option><option>完整链路</option><option>Desktop 人工验收</option></select>
 <button class="primary" id="all">运行本组</button><button id="retry">重跑本组失败项</button><button id="stop" disabled>取消</button><span class="grow"></span><span id="counts"></span></div>
 <div class="layout"><section><div class="card"><h2 id="name"></h2><p id="intro"></p><div id="rows"></div></div>
+<div id="timeline" class="card" hidden><h2 id="traceTitle">请求时间线</h2><p class="muted" id="traceNote"></p><div class="waterfall" id="bars"></div><div id="traceFoot" class="muted"></div></div>
 <div class="card"><h2>检查说明</h2><div id="help"></div>
 <details><summary>状态含义与数据范围</summary><p>PASS 表示当前观测成立；CHECK 需要人工确认；SKIP 表示条件未满足；FAIL 表示测试未达到要求。SELF 只测试联调工具。原始 CLI 输出、凭据、地址、工号和对话均不进入报告。</p></details>
 </div></section>
 <aside class="sticky"><div class="card"><h2>纯文本报告</h2><select id="level"><option>L1 · 本次摘要</option><option>L2 · 选中用例</option><option>L3 · 全部诊断数据</option><option>L3 · 仅当前组</option></select>
-<pre id="report" tabindex="0"></pre><div class="hint">请按公司规定审核预览。L2、L3 含耗时及用量，未获准的内容请勿外发。</div>
+<pre id="report" tabindex="0"></pre><div class="hint">请按公司规定审核预览。L2、L3 含时间线、结构计数及用量，未获准的内容请勿外发。</div>
 <label><input type="checkbox" id="review"> 我已检查本次文本</label>
 <button class="primary" id="copy" disabled>复制预览文本</button> <button id="clear">清空记录</button><p id="msg" role="status"></p></div>
 <div class="card"><h2>前后对照</h2><p id="diff" class="muted">同一用例再次执行后，显示与上一次的差异。</p></div></aside></div></main>
@@ -22,19 +25,42 @@ if(location.hash){sessionStorage.p3=key;history.replaceState(null,'','/')}
 const groups=[
  ['自测仅使用内置模拟 CLI，环境检查只定位程序。',['SELF','本机模拟闭环','ACP → SSE → 多轮用量'],['ENV','Windows 环境'],['CLI','CodeAgent 可执行文件'],['DESKTOP','Ora Desktop 安装路径'],['WSL','WSL 发行版启动']],
  ['启动真实 CLI，使用临时目录和本机模拟模型。真实 CLI 自带的联网行为由其本身控制。',['INIT','ACP 初始化'],['MOCK','模拟模型单轮'],['MULTI','多轮累计与单轮判别'],['PROJECT','项目覆盖模型检查'],['USERONLY','仅用户配置参数','--setting-sources user']],
- ['向本机测试服务注入异常。由测试宿主在配置时间主动取消，不代表插件自动降级通过。',['BADKEY','401 · 认证失败'],['FORBID','403 · 权限拒绝'],['ERROR','502 · 上游不可用'],['HANG','首输出挂起'],['IDLE','流中停顿'],['REFUSE','连接被拒']],
+ ['本机模拟故障。确认取消后先观察残留请求，再在同一会话发送固定恢复提示。由测试宿主主动取消，不代表插件自动降级。',['BADKEY','401 · 认证失败'],['FORBID','403 · 权限拒绝'],['ERROR','502 · 上游不可用'],['HANG','首输出挂起'],['IDLE','流中停顿'],['REFUSE','连接被拒']],
  ['需要本地配置并单独确认。固定测试提示可能产生费用。',['AUTH','登录后建立会话','不等于续期成功'],['LIVE','真实私有模型多轮'],['SWITCH','私有 → 公司 → 私有'],['USAGE','直接读取模型用量字段','额外发送一条流式请求']],
  ['连接已部署的测试网关。启动、停止和模拟对账仅单独运行。',['START','启动 WSL 测试栈'],['GATE','网关路由策略'],['SLA','管理口健康与熔断状态'],['CHAT','经入口发送流式请求'],['ROUNDTRIP','隔离库模拟对账','仅单独运行，写入虚构样本并复核判重'],['LEDGER','PostgreSQL 用量对照'],['STOP','停止 WSL 测试栈']],
  ['以下为人工检查。打开真实 Desktop 执行后选择结果，工具不会操作你的工作区。',['D01','加载插件并新建测试会话','确认仅有托管模型'],['D02','修改测试项目设置后复测','不得改变托管模型或反代地址'],['D03','检查命令与模型锁定','受控命令不可用且不被转发'],['D04','登录续期后重启会话','确认凭据更新，原用户目录未回写'],['D05','模拟故障与恢复','记录取消、重放和工具副作用'],['D06','双源对账','私有只计网关，公司只计插件，扣除拨测']]
 ]
 let db={},selected='SELF',busy=false,abort,halt=false
-const guides=['先确认 SELF 通过。若 WSL_FAILED，检查终端中的 wsl --list --verbose，参阅 README 的独立启动方式。缺 CLI 时修改 config.json 的 cli；应用握手参数通过本地环境变量提供。','若模型未确认，请选择 L3 · 仅当前组。local_listed 表示候选包含测试模型，select 表示尝试过切换，requests=0 表示模拟端没有收到请求。计数递减仅提示可能重置。','EARLY_OR_ERROR 表示提前返回或错误。对照 requests、cancel_ack_ms 和总时长，不要把手动取消当自动止损。','AUTH 只观测建会话，切模仅在确认模型后发送。用量是否包含缓存与思考须结合内网协议确认。','若 WSL_FAILED，请在 Windows 终端从仓库目录运行 lab.cmd start、lab.cmd test、lab.cmd ledger、lab.cmd stop。START / STOP 使用本地配置指定的脚本。切换策略前后分别运行 GATE、SLA。','人工验收单独标记，不自动认定通过。可在本机对照服务日志，不要把日志原文粘贴到外部。']
+const guides=['先确认 SELF 通过。若 WSL_FAILED，检查终端中的 wsl --list --verbose，参阅 README 的独立启动方式。缺 CLI 时修改 config.json 的 cli；应用握手参数通过本地环境变量提供。','若模型未确认，请选择 L3 · 仅当前组。local_listed 表示候选包含测试模型，select 表示尝试过切换，requests=0 表示模拟端没有收到请求。计数递减仅提示可能重置。','EARLY_RESULT 为提前返回，EARLY_RPC_ERROR 为协议错误。active_end 表示观察结束仍在途的请求数。resume_ok=1 表示原会话已成功恢复。REFUSE 无法直接观测拒连次数。','AUTH 只观测建会话，切模仅在确认模型后发送。用量是否包含缓存与思考须结合内网协议确认。','若 WSL_FAILED，请在 Windows 终端从仓库目录运行 lab.cmd start、lab.cmd test、lab.cmd ledger、lab.cmd stop。START / STOP 使用本地配置指定的脚本。切换策略前后分别运行 GATE、SLA。','人工验收单独标记，不自动认定通过。可在本机对照服务日志，不要把日志原文粘贴到外部。']
 const ids=()=>groups[$('mode').selectedIndex].slice(1)
 function facts(r){return Object.entries(r.Facts||{}).map(([k,v])=>k+'='+v).join(' ')}
+function traceLine(e,i){
+ return ['#'+(i+1),'T'+e.Turn,e.StartMS+'..'+(e.EndMS<0?'open':e.EndMS)+'ms','n'+e.Active,e.Kind,'m'+e.Messages,'u'+e.Users,'tools'+e.Tools,'s'+e.Stream,'http'+e.HTTP].join(' ')
+}
+function chart(){
+ const r=db[selected],events=r?.Trace||[]
+ $('timeline').hidden=!events.length
+ if(!events.length)return
+ const f=r.Facts,span=Math.max(1,...events.map(e=>e.EndMS<0?Math.max(e.StartMS,f.turn_ms1||0):e.EndMS))
+ $('traceTitle').textContent=r.ID+' · HTTP 请求时间线'
+ $('traceNote').textContent='相对首轮提示，单位 ms。峰值并发 '+f.peak+'。'+(f.cancel_ms!=null?'取消 '+f.cancel_ms+' ms，确认耗时 '+(f.cancel_ack_ms??'未确认')+' ms。':'')
+ $('bars').replaceChildren()
+ for(const [i,e] of events.entries()){
+ const name=document.createElement('span'),track=document.createElement('div'),bar=document.createElement('span'),label=document.createElement('span')
+ name.textContent='#'+(i+1)+' '+e.Kind
+ track.className='track';track.title=traceLine(e,i)
+ bar.className='span'+(e.Kind==='resume'?' resume':e.HTTP!==200?' warn':'')
+ bar.style.left=Math.min(99,e.StartMS/span*100)+'%'
+ bar.style.width=Math.max(0,((e.EndMS<0?span:e.EndMS)-e.StartMS)/span*100)+'%'
+ track.append(bar);label.textContent=e.StartMS+'–'+(e.EndMS<0?'在途':e.EndMS)+' · '+(e.HTTP||'无响应')
+ $('bars').append(name,track,label)
+ }
+ $('traceFoot').textContent='sample 命中固定测试提示，resume 命中恢复提示，other 未命中，unknown 结构未知。'+(f.trace_omitted?'另有 '+f.trace_omitted+' 条未展开。':'')
+}
 function preview(){
  let n=$('level').selectedIndex,data=n===1?[db[selected]].filter(Boolean):n===3?ids().map(x=>db[x[0]]).filter(Boolean):Object.values(db)
- let list=['ORA-P3/1.0.1 '+['SUMMARY','CASE','DETAIL','GROUP'][n]]
- for(const r of data)list.push(r.ID+' '+r.Status+' '+r.Code+(n?' '+r.MS+'ms '+facts(r):''))
+ let list=['ORA-P3/1.0.2 '+['SUMMARY','CASE','DETAIL','GROUP'][n]]
+ for(const r of data){list.push(r.ID+' '+r.Status+' '+r.Code+(n?' '+r.MS+'ms '+facts(r):''));if(n&&r.Trace)list.push(...r.Trace.map(traceLine))}
  list.push('END '+data.length)
  $('report').textContent=list.join('\n');$('review').checked=false;$('copy').disabled=true;$('msg').textContent=''
 }
@@ -56,7 +82,7 @@ function display(){
  $('rows').append(el)
  }
  $('counts').textContent=['PASS','CHECK','FAIL','SKIP'].map(s=>s+' '+Object.values(db).filter(r=>r.Status===s).length).join('　')
- $('all').disabled=$('retry').disabled=busy||m===5;$('mode').disabled=$('clear').disabled=busy;$('stop').disabled=!busy;preview()
+ $('all').disabled=$('retry').disabled=busy||m===5;$('mode').disabled=$('clear').disabled=busy;$('stop').disabled=!busy;chart();preview()
 }
 async function execute(todo){
  if(busy||!todo.length)return

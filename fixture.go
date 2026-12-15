@@ -14,6 +14,7 @@ import (
 )
 
 type mockServer struct {
+	trace  timeline
 	url    string
 	calls  atomic.Int64
 	server *httptest.Server
@@ -32,8 +33,18 @@ func newMock(id string) *mockServer {
 			http.NotFound(w, r)
 			return
 		}
+		event := m.trace.arrive()
+		defer m.trace.finish(event)
 		m.calls.Add(1)
-		switch id {
+		var request Row
+		json.NewDecoder(io.LimitReader(r.Body, 4<<20)).Decode(&request)
+		mode := m.trace.classify(event, request, id)
+		stream := request["stream"] == true
+		request = nil
+		switch mode {
+		case "REFUSE":
+			w.WriteHeader(503)
+			return
 		case "BADKEY":
 			w.WriteHeader(401)
 			return
@@ -50,9 +61,7 @@ func newMock(id string) *mockServer {
 			}
 			return
 		}
-		var q Row
-		json.NewDecoder(io.LimitReader(r.Body, 4<<20)).Decode(&q)
-		if q["stream"] != true && id != "IDLE" {
+		if !stream && mode != "IDLE" {
 			w.Header().Set("Content-Type", "application/json")
 			io.WriteString(w, `{"id":"p3","object":"chat.completion","model":"p3-local","choices":[{"index":0,"message":{"role":"assistant","content":"OK"},"finish_reason":"stop"}],"usage":{"prompt_tokens":12,"completion_tokens":5,"total_tokens":17}}`)
 			return
@@ -60,7 +69,7 @@ func newMock(id string) *mockServer {
 		w.Header().Set("Content-Type", "text/event-stream")
 		fmt.Fprint(w, `data: {"id":"p3","object":"chat.completion.chunk","model":"p3-local","choices":[{"index":0,"delta":{"role":"assistant","content":"OK"},"finish_reason":null}]}`+"\n\n")
 		w.(http.Flusher).Flush()
-		if id == "IDLE" {
+		if mode == "IDLE" {
 			select {
 			case <-r.Context().Done():
 			case <-m.done:

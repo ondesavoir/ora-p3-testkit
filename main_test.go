@@ -42,6 +42,8 @@ func testCLI() {
 		model = "w3/do-not-export"
 	}
 	var pending any
+	var abort context.CancelFunc
+	resumed := false
 	for {
 		var q Row
 		if d.Decode(&q) != nil {
@@ -76,10 +78,34 @@ func testCLI() {
 				io.Copy(io.Discard, resp.Body)
 				resp.Body.Close()
 			}
-			if os.Getenv("TEST_CANCEL") == "1" {
+			if os.Getenv("TEST_AUTH") != "" {
+				resp, e := http.Post(base+"/chat/completions", "application/json", strings.NewReader(`{"stream":true,"messages":[{"role":"user","content":"do-not-export"}]}`))
+				if e != nil {
+					return
+				}
+				resp.Body.Close()
+				if resp.StatusCode == 403 {
+					w.Encode(Row{"jsonrpc": "2.0", "id": id, "error": Row{"code": -32603, "message": "do-not-export"}})
+					continue
+				}
+				r = Row{"stopReason": "end_turn", "usage": Row{"totalTokens": 0}}
+				break
+			}
+			if resumed {
+				resp, err := http.Post(base+"/chat/completions", "application/json", strings.NewReader(`{"stream":true,"messages":[{"role":"user","content":"P3_RECOVERY_CHECK"}]}`))
+				if err != nil {
+					return
+				}
+				io.Copy(io.Discard, resp.Body)
+				resp.Body.Close()
+			}
+			if os.Getenv("TEST_CANCEL") == "1" && !resumed {
 				pending = id
+				ctx, cancel := context.WithCancel(context.Background())
+				abort = cancel
 				go func() {
-					resp, _ := http.Post(base+"/chat/completions", "application/json", strings.NewReader(`{"stream":true}`))
+					request, _ := http.NewRequestWithContext(ctx, "POST", base+"/chat/completions", strings.NewReader(`{"stream":true}`))
+					resp, _ := http.DefaultClient.Do(request)
 					if resp != nil {
 						io.Copy(io.Discard, resp.Body)
 						resp.Body.Close()
@@ -90,6 +116,10 @@ func testCLI() {
 			w.Encode(Row{"jsonrpc": "2.0", "method": "session/update", "params": Row{"update": Row{"sessionUpdate": "agent_message_chunk", "content": Row{"text": "do-not-export"}}}})
 			r = Row{"stopReason": "end_turn", "usage": Row{"totalTokens": 17}}
 		case "session/cancel":
+			if abort != nil && os.Getenv("TEST_RESIDUAL") == "" {
+				abort()
+			}
+			resumed = true
 			id = pending
 			r = Row{"stopReason": "cancelled"}
 		}
@@ -101,6 +131,7 @@ func conf() Config {
 	json.Unmarshal(defaults, &c)
 	c.CLI, _ = os.Executable()
 	c.CancelSec = 1
+	c.ObserveMS = 250
 	c.TimeoutSec = 8
 	return c
 }
@@ -127,9 +158,12 @@ func TestBatchCLI(t *testing.T) {
 }
 func TestCancel(t *testing.T) {
 	t.Setenv("TEST_CANCEL", "1")
-	for _, id := range []string{"HANG", "IDLE", "BADKEY", "FORBID", "ERROR"} {
+	for _, id := range []string{"HANG", "IDLE", "BADKEY", "FORBID", "ERROR", "REFUSE"} {
 		r := run(context.Background(), conf(), id)
-		if r.Status != "PASS" || r.Facts["requests"] < 1 {
+		if id == "REFUSE" && r.Code == "REFUSAL_UNOBSERVED" && r.Facts["resume_ok"] == 1 {
+			continue
+		}
+		if r.Status != "PASS" || r.Facts["requests"] < 1 || r.Facts["resume_ok"] != 1 {
 			t.Fatal(r)
 		}
 	}

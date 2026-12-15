@@ -17,6 +17,9 @@ func simulateVerify(mode string) {
 	if strings.HasPrefix(mode, "initial") {
 		model = "w3/hidden"
 	}
+	if strings.HasPrefix(mode, "alias") {
+		model = "config/private"
+	}
 	turn := 0
 	update := func(sid string, u Row) {
 		out.Encode(Row{"jsonrpc": "2.0", "method": "session/update", "params": Row{"sessionId": sid, "update": u}})
@@ -53,8 +56,32 @@ func simulateVerify(mode string) {
 				model = str(as(q["params"])["value"])
 			}
 			r["configOptions"] = options(model)
+			if strings.HasPrefix(mode, "alias") && strings.HasPrefix(model, "w3/") {
+				short := "hidden"
+				if mode == "alias-wrong" {
+					short = "unrelated"
+				}
+				update("secret-sid", Row{"sessionUpdate": "config_option_update", "configOptions": options(short)})
+				r = Row{"models": Row{"currentModelId": model}}
+				if mode == "alias-flat" {
+					r["configOptions"] = options("hidden")
+				}
+				if mode == "alias-only" {
+					r = Row{}
+				}
+				if mode == "alias-other" {
+					r = Row{"configOptions": options("w3/another")}
+				}
+			}
 		case "session/prompt":
 			turn++
+			if strings.HasPrefix(mode, "alias") && strings.HasPrefix(model, "w3/") {
+				short := "hidden"
+				if mode == "alias-drift" {
+					short = "changed"
+				}
+				update("secret-sid", Row{"sessionUpdate": "config_option_update", "configOptions": options(short)})
+			}
 			prompt := str(as(as(q["params"])["prompt"].([]any)[0])["text"])
 			parts := strings.Fields(prompt)
 			answer := parts[len(parts)-4] + parts[len(parts)-1]
@@ -82,6 +109,10 @@ func simulateVerify(mode string) {
 			r = Row{"stopReason": "end_turn", "usage": u}
 			if strings.HasPrefix(model, "w3/") {
 				switch mode {
+				case "alias-flat":
+					u["inputTokens"] = 15
+					u["outputTokens"] = 5
+					u["totalTokens"] = 20
 				case "flat":
 					u["totalTokens"] = 20
 				case "null":

@@ -22,7 +22,7 @@ import (
 	"time"
 )
 
-const version = "1.0.6"
+const version = "1.0.7"
 
 //go:embed index.html
 var page string

@@ -16,18 +16,20 @@ import (
 )
 
 type client struct {
-	watch     *modelWatch
-	probe     *replyProbe
-	probeSID  string
-	titleHits int
-	trace     *timeline
-	update    Row
-	updateSID string
-	in        io.Writer
-	messages  chan Row
-	seq       int
-	tools     int
-	chunks    int
+	privateID     string
+	startEvidence *aliasEvidence
+	watch         *modelWatch
+	probe         *replyProbe
+	probeSID      string
+	titleHits     int
+	trace         *timeline
+	update        Row
+	updateSID     string
+	in            io.Writer
+	messages      chan Row
+	seq           int
+	tools         int
+	chunks        int
 }
 
 func as(v any) Row     { r, _ := v.(Row); return r }
@@ -297,7 +299,19 @@ func acp(ctx context.Context, c Config, id string) (out Result) {
 		return fail(id, "NO_SESSION")
 	}
 	r.fact("new_ms", int(time.Since(start).Milliseconds())).fact("requests", 0)
+	if verifyCase(id) {
+		a.privateID = c.PrivateModel
+		a.startEvidence = newAlias(c.CompanyModel, c.PrivateModel, nil)
+	}
 	state := a.state(session, sid, nil, r.Facts)
+	if why := a.startEvidence.result(r, "session_"); why != "" {
+		if why == "SHORT_AMBIGUOUS" {
+			return outcome(r, "CHECK", why)
+		}
+		state.id = ""
+		r.fact("session_short_only", 1)
+	}
+	a.startEvidence = nil
 	model := state.id
 	if id == "AUTH" {
 		return review(id, "SESSION_ONLY")

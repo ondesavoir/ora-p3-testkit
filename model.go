@@ -18,6 +18,9 @@ type modelState struct {
 func current(r Row) string { return inspect(r, nil, nil).id }
 
 func inspect(r Row, prior map[string]bool, facts map[string]int64) modelState {
+	return inspectEvidence(r, prior, facts, nil)
+}
+func inspectEvidence(r Row, prior map[string]bool, facts map[string]int64, evidence *aliasEvidence) modelState {
 	s := modelState{selector: "model", catalog: map[string]bool{}}
 	if facts == nil {
 		facts = map[string]int64{}
@@ -72,6 +75,14 @@ func inspect(r Row, prior map[string]bool, facts map[string]int64) modelState {
 	facts["catalog"] = int64(len(s.catalog))
 	if s.catalog[localID] {
 		facts["local_listed"] = 1
+	}
+	if evidence != nil {
+		for _, id := range raw {
+			if !strings.Contains(id, "/") {
+				facts["bare"] = 1
+			}
+		}
+		evidence.normalize(raw, s.catalog)
 	}
 	for _, x := range raw {
 		if !strings.Contains(x, "/") {
@@ -135,12 +146,12 @@ func (c *client) capture(v Row) {
 	}
 }
 func (c *client) state(reply Row, sid string, prior map[string]bool, facts map[string]int64) modelState {
-	s := inspect(reply, prior, facts)
+	s := inspectEvidence(reply, prior, facts, c.startEvidence)
 	if c.updateSID != sid || c.update == nil {
 		return s
 	}
 	f := map[string]int64{}
-	u := inspect(c.update, s.catalog, f)
+	u := inspectEvidence(c.update, s.catalog, f, c.startEvidence)
 	facts["update"] = 1
 	if u.conflict || u.ambiguous || (u.id != "" && s.id != "" && u.id != s.id) {
 		s.conflict = true

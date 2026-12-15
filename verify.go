@@ -13,11 +13,10 @@ func verifyCase(id string) bool {
 }
 
 type replyProbe struct {
-	sid, desired          string
-	catalog               map[string]bool
+	sid                   string
 	chunks, updates, used int
 	text                  string
-	overflow, changed     bool
+	overflow              bool
 }
 
 func (p *replyProbe) capture(params Row) {
@@ -38,11 +37,6 @@ func (p *replyProbe) capture(params Row) {
 	case "usage_update":
 		p.updates++
 		p.used = number(u, "used")
-	case "config_option_update", "current_mode_update":
-		state := inspect(u, p.catalog, nil)
-		if state.conflict || state.ambiguous || (state.id != "" && state.id != p.desired) {
-			p.changed = true
-		}
 	}
 }
 
@@ -138,8 +132,11 @@ func (a *client) verify(ctx context.Context, c Config, sid string, state modelSt
 		nonce := fmt.Sprintf("%X", random)
 		expected := "P3_" + nonce
 		question := fmt.Sprintf("Join the following two strings without spaces. Reply only with the joined string, no quotes or formatting. Do not use tools or access files. First string: P3_%s Second string: %s", nonce[:5], nonce[5:])
-		probe := &replyProbe{sid: sid, desired: desired, catalog: state.catalog, used: -1}
+		probe := &replyProbe{sid: sid, used: -1}
 		w := a.startWatch(sid, desired, k+"prompt_", state, r)
+		if w.evidence != nil {
+			w.evidence.full = state.id == desired
+		}
 		a.probe = probe
 		start := time.Now()
 		v, why := a.call(ctx, "session/prompt", prompt(sid, question), 0)
@@ -158,6 +155,15 @@ func (a *client) verify(ctx context.Context, c Config, sid string, state modelSt
 			return outcome(r, "FAIL", "PROMPT_"+why)
 		}
 		total := measure(r, v, i)
+		if i > 1 {
+			for _, field := range []string{"input", "output"} {
+				old, previous := r.Facts[fmt.Sprintf("%s%d", field, i-1)]
+				current, exists := r.Facts[fmt.Sprintf("%s%d", field, i)]
+				if previous && exists {
+					r.Facts[k+field+"_delta"] = current - old
+				}
+			}
+		}
 		if total >= 0 && last >= 0 {
 			r.fact(k+"delta", total-last)
 		}
@@ -181,7 +187,10 @@ func (a *client) verify(ctx context.Context, c Config, sid string, state modelSt
 		if v["stopReason"] == "end_turn" {
 			r.fact(k+"end", 1)
 		}
-		if probe.changed {
+		if reason := w.evidence.result(r, k+"prompt_"); reason != "" {
+			return outcome(r, "CHECK", reason)
+		}
+		if w.conflict {
 			return outcome(r, "FAIL", "MODEL_CHANGED")
 		}
 		if v["stopReason"] != "end_turn" {
@@ -194,6 +203,16 @@ func (a *client) verify(ctx context.Context, c Config, sid string, state modelSt
 		r.Facts["verified"]++
 		if w3 {
 			r.Facts["w3_verified"]++
+			switch {
+			case total < 0 || r.Facts[k+"invalid"] == 1:
+				r.Facts["w3_incomplete"]++
+			case total == 0:
+				r.Facts["w3_zero"]++
+			case total == last:
+				r.Facts["w3_unchanged"]++
+			case last >= 0 && total < last:
+				r.Facts["w3_decreased"]++
+			}
 		}
 		switch {
 		case total < 0 || r.Facts[k+"invalid"] == 1:

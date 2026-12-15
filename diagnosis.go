@@ -32,6 +32,8 @@ func hint(text string) string {
 }
 
 type modelWatch struct {
+	evidence         *aliasEvidence
+	conflict         bool
 	sid, target, key string
 	r                Result
 	state            modelState
@@ -59,7 +61,10 @@ func (w *modelWatch) mark(prefix string, s modelState) {
 }
 func (w *modelWatch) record(u Row, stage string) {
 	f := map[string]int64{}
-	next := inspect(u, w.state.catalog, f)
+	next := inspectEvidence(u, w.state.catalog, f, w.evidence)
+	if next.ambiguous || next.conflict || (next.id != "" && next.id != w.target) {
+		w.conflict = true
+	}
 	if next.id == "" && !next.ambiguous && !next.conflict && f["model_options"] == 0 && f["via_models"] == 0 {
 		return
 	}
@@ -82,6 +87,10 @@ func (w *modelWatch) record(u Row, stage string) {
 }
 func (a *client) startWatch(sid, target, key string, s modelState, r Result) *modelWatch {
 	w := &modelWatch{sid: sid, target: target, key: key, state: s, r: r, start: time.Now()}
+	w.evidence = newAlias(target, a.privateID, s.catalog)
+	if w.evidence != nil {
+		w.evidence.consider(s.id)
+	}
 	a.watch = w
 	w.mark("before", s)
 	if len(s.catalog) > 0 {
@@ -133,7 +142,7 @@ func (a *client) selectTarget(ctx context.Context, sid, target, key string, s mo
 		a.watch = nil
 		return s, "SET_" + why
 	}
-	reply := inspect(changed, s.catalog, nil)
+	reply := inspectEvidence(changed, s.catalog, nil, w.evidence)
 	w.mark("reply", reply)
 	if reply.conflict || reply.ambiguous {
 		a.watch = nil
@@ -150,6 +159,17 @@ func (a *client) selectTarget(ctx context.Context, sid, target, key string, s mo
 	prior := w.count
 	if err := a.settle(ctx, w, 1500*time.Millisecond); err != "" {
 		return s, err
+	}
+	if w.evidence != nil && w.conflict && reply.id == target {
+		r.fact(key+"disagree", 1)
+		return s, "SELECT_CONFLICT"
+	}
+	if w.evidence != nil && w.evidence.matched && (w.conflict || reply.id != "" && reply.id != target) {
+		r.fact(key+"short_conflict", 1)
+		return s, "SELECT_CONFLICT"
+	}
+	if why := w.evidence.result(r, key); why != "" {
+		return s, why
 	}
 	if w.count > prior {
 		r.fact(key+"late", 1)
@@ -170,7 +190,13 @@ func (a *client) selectTarget(ctx context.Context, sid, target, key string, s mo
 }
 func (a *client) initial(ctx context.Context, sid string, c Config, s modelState, r Result) (modelState, string) {
 	w := a.startWatch(sid, c.CompanyModel, "new_", s, r)
+	if w.evidence != nil && s.id == c.CompanyModel {
+		w.evidence.full = true
+	}
 	why := a.settle(ctx, w, time.Second)
+	if reason := w.evidence.result(r, "new_"); reason != "" {
+		return s, reason
+	}
 	if c.CompanyModel == w.state.id {
 		r.fact("initial_w3", 1)
 	} else {

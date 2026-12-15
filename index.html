@@ -5,7 +5,7 @@
 
 .waterfall{display:grid;grid-template-columns:92px minmax(60px,1fr) 130px;gap:7px 10px;align-items:center;font:12px/1.6 Consolas,monospace;margin:10px 0}.track{height:12px;background:#edf1f5;border-radius:4px;position:relative}.span{display:block;position:absolute;min-width:3px;height:100%;border-radius:4px;background:#187c71}.span.warn{background:#bc6212}.span.resume{background:#406dc4}.axis{font-size:12px;display:flex;justify-content:space-between;color:#52636a}#timeline[hidden]{display:none}
 </style>
-<header><div><strong>Ora / P3 联调台</strong><div class="grow"></div><span>● 本机运行　·　v1.0.6</span></div></header>
+<header><div><strong>Ora / P3 联调台</strong><div class="grow"></div><span>● 本机运行　·　v1.0.7</span></div></header>
 <main><h1>联调检查</h1><p class="muted">先运行本地自测。测试命令和报告不会自动上传。关闭终端可停止控制台。</p>
 <div class="bar"><select id="mode"><option>工具自测</option><option>轻量诊断</option><option>故障注入</option><option>真机与用量</option><option>完整链路</option><option>Desktop 人工验收</option><option>辅助计费与取消残留</option><option>辅助请求归因</option><option>十轮残留上限</option><option>最终回收</option><option>W3 回复与用量</option><option>W3 切换诊断</option></select>
 <button class="primary" id="all">运行本组</button><button id="retry">重跑本组失败项</button><button id="stop" disabled>取消</button><span class="grow"></span><span id="counts"></span></div>
@@ -34,15 +34,15 @@ const groups=[
  ['三组各三轮，对照固定标题标记与主回复。约 1–2 分钟。',['SPLIT_OK','全部正常'],['SPLIT_AUX','只挂起无工具请求'],['SPLIT_MAIN','只挂起带工具请求']],
  ['同一会话连续取消十轮，随后验证恢复。两项约 3 分钟。',['SCALE_HANG','十轮 · 响应前'],['SCALE_IDLE','十轮 · 流中']],
  ['每项取消一次，默认观察 300 秒，再检查会话关闭与进程退出。两项约 11 分钟。',['REAP_HANG','回收 · 响应前'],['REAP_IDLE','回收 · 流中']],
- ['真实调用，可能计费。建议先单跑 W3_ONLY。每项独立会话三轮，整组最多九轮。',['W3_ONLY','仅 W3','三轮随机标记验证'],['W3_FIRST','W3 → 私有 → W3'],['SWITCH_VERIFY','私有 → W3 → 私有']],
+ ['建议先单跑 W3_ONLY。可用后分别运行 W3_FIRST 和 SWITCH_VERIFY。真实调用可能计费，每项独立会话三轮。',['W3_ONLY','仅 W3','三轮随机标记验证'],['W3_FIRST','W3 → 私有 → W3'],['SWITCH_VERIFY','私有 → W3 → 私有']],
  ['建议先在交互模式选好 W3 并退出。每项独立启动 CLI。整组最多主动发一轮，切换可能改变默认模型。',['W3_CURRENT','沿用当前 W3','只在初始模型匹配时验证一轮回复'],['W3_SELECT','明确选择 W3','检查选择响应和 1.5 秒内的异步更新，不发提示'],['W3_FROM_PRIVATE','私有 → W3','只切换，不发提示。失败时默认模型可能停留在私有侧'],['W3_REOPEN','重新启动检查','读取新会话的初始选择，不发提示']]
 ]
 let db={},selected='SELF',busy=false,abort,halt=false
 const guides=['先确认 SELF 通过。若 WSL_FAILED，检查终端中的 wsl --list --verbose，参阅 README 的独立启动方式。缺 CLI 时修改 config.json 的 cli；应用握手参数通过本地环境变量提供。','若模型未确认，请选择 L3 · 仅当前组。local_listed 表示候选包含测试模型，select 表示尝试过切换，requests=0 表示模拟端没有收到请求。计数递减仅提示可能重置。','EARLY_RESULT 为提前返回，EARLY_RPC_ERROR 为协议错误。active_end 表示观察结束仍在途的请求数。resume_ok=1 表示原会话已成功恢复。REFUSE 无法直接观测拒连次数。','AUTH 只观测建会话，切模仅在确认模型后发送。用量是否包含缓存与思考须结合内网协议确认。','若 WSL_FAILED，请在 Windows 终端从仓库目录运行 lab.cmd start、lab.cmd test、lab.cmd ledger、lab.cmd stop。START / STOP 使用本地配置指定的脚本。切换策略前后分别运行 GATE、SLA。','人工验收单独标记，不自动认定通过。可在本机对照服务日志，不要把日志原文粘贴到外部。']
 guides.push('比较两组 gap、aux_sum 和 acp_sum。无工具定义仅为辅助候选。r1_aux 等表示各轮观察时仍在途的无工具定义请求数，at60_aux 表示最后一次取消确认后 60 秒的结果。CHECK 表示存在待解释的差异。')
 guides.push('title_hits 为 ACP 标题匹配次数，aux_calls 为无工具请求次数。未命中不能排除标题生成。','比较 r1_open 至 r10_open、peak 和 resume_ok。十轮只能给出观测范围。','对照自然等待、会话关闭和进程退出后的在途数。close_supported=0 表示跳过会话关闭。')
-guides.push('每轮核对 ACP 模型选择、回复和用量。rN_w3=1 为公司模型，match=1 为标记匹配。t 为原始总量，delta 为相邻总量差。相同总量不能证明免费，回复匹配也不能证明服务端路由。')
-guides.push('target 表示配置中的完整 W3 模型，other_w3 表示其他公司模型。先看初始选择，再看切换响应和重启后选择。回复分类仅为关键词提示。')
+guides.push('short_exact 表示短名相同，equivalent 表示完整 ID 已佐证且无同名冲突。rN_w3=1 为公司模型，match=1 为标记匹配。t 为原始总量，delta 为相邻总量差。相同总量不能证明免费，回复匹配也不能证明服务端路由。')
+guides.push('equivalent 表示短名通过完整 ID 核对。other_w3 表示其他公司模型。先看初始选择，再看切换响应和重启后选择。回复分类仅为关键词提示。')
 const ids=()=>groups[$('mode').selectedIndex].slice(1)
 function facts(r){return Object.entries(r.Facts||{}).map(([k,v])=>k+'='+v).join(' ')}
 function traceLine(e,i){
@@ -88,7 +88,7 @@ function chart(){
 }
 function preview(){
  let n=$('level').selectedIndex,data=n===1?[db[selected]].filter(Boolean):n===3?ids().map(x=>db[x[0]]).filter(Boolean):Object.values(db)
- let list=['ORA-P3/1.0.6 '+['SUMMARY','CASE','DETAIL','GROUP'][n]]
+ let list=['ORA-P3/1.0.7 '+['SUMMARY','CASE','DETAIL','GROUP'][n]]
  for(const r of data){list.push(r.ID+' '+r.Status+' '+r.Code+(n?' '+r.MS+'ms '+facts(r):''));if(n&&r.Trace)list.push(...r.Trace.map(traceLine))}
  list.push('END '+data.length)
  $('report').textContent=list.join('\n');$('review').checked=false;$('copy').disabled=true;$('msg').textContent=''

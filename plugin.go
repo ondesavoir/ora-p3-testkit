@@ -16,7 +16,7 @@ import (
 	"time"
 )
 
-func pluginRun(id string) bool    { return id == "PLUGIN_INIT" || id == "PLUGIN_W3" }
+func pluginRun(id string) bool    { return desktopProbe(id) || id == "PLUGIN_INIT" || id == "PLUGIN_W3" }
 func handshakeRun(id string) bool { return pluginRun(id) || id == "APP_W3" }
 func appPair() (string, string) {
 	return strings.TrimSpace(os.Getenv("ORA_CODEAGENT_APP_ID")), strings.TrimSpace(os.Getenv("ORA_CODEAGENT_APP_API_KEY"))
@@ -206,12 +206,14 @@ func (h *pluginHost) spawn(p Row) (Row, string) {
 	if e != nil {
 		return nil, "CLI_NOT_FOUND"
 	}
+	h.config.local.add("CLI.resolved", path)
 	cmd, why := commandWithArgs(h.ctx, path, []string{"acp", "--appId", str(args[2]), "--apiKey", str(args[4])})
 	if why != "" {
 		return nil, why
 	}
 	cmd.Dir = h.cwd
 	cmd.Env = h.env
+	h.config.local.process("CLI", cmd)
 	cmd.Cancel = func() error { stopProcess(cmd); return nil }
 	in, e := cmd.StdinPipe()
 	if e != nil {
@@ -280,7 +282,12 @@ func (h *pluginHost) serve(from io.Reader, messages chan Row) string {
 		switch {
 		case method == "ora/register" && !registered:
 			registered = true
-			if h.send(Row{"id": 1, "method": "agent/start", "params": Row{"cwd": h.cwd, "hostVersion": "0.8.0"}}) != nil {
+			version := "0.8.0"
+			if h.config.desktopProbe {
+				version = h.config.hostVersion()
+			}
+			h.config.local.add("agent/start", Row{"hostVersion": version, "cwd": h.cwd})
+			if h.send(Row{"id": 1, "method": "agent/start", "params": Row{"cwd": h.cwd, "hostVersion": version}}) != nil {
 				return "PLUGIN_START"
 			}
 		case registered && strings.HasPrefix(method, childPrefix):
@@ -348,6 +355,7 @@ func startPlugin(ctx context.Context, c Config, root, cwd string, env []string, 
 	sub, cancel := context.WithCancel(ctx)
 	cmd := exec.CommandContext(sub, deno, "run", "--no-config", "--no-lock", "--cached-only", "--no-prompt", "--allow-env=ORA_CODEAGENT_APP_ID,ORA_CODEAGENT_APP_API_KEY,ORA_CODEAGENT_POLICY_URL,ORA_CODEAGENT_BIN", "main.js")
 	cmd.Dir = root
+	c.local.process("Deno", cmd)
 	cmd.Env = []string{"DENO_NO_UPDATE_CHECK=1", "DENO_NO_PROMPT=1", "DENO_DIR=" + filepath.Join(root, "deno")}
 	for _, k := range []string{"SystemRoot", "TEMP", "TMP", "WINDIR", "ORA_CODEAGENT_APP_ID", "ORA_CODEAGENT_APP_API_KEY"} {
 		if s := os.Getenv(k); s != "" {

@@ -16,6 +16,7 @@ import (
 )
 
 type client struct {
+	logLocal           *localLog
 	permissionRequests int
 	privateID          string
 	startEvidence      *aliasEvidence
@@ -56,6 +57,7 @@ func (c *client) call(ctx context.Context, method string, p Row, after time.Dura
 	c.seq++
 	id := c.seq
 	enc := json.NewEncoder(c.in)
+	c.logLocal.add("ACP.out", Row{"id": id, "method": method, "params": p})
 	if enc.Encode(Row{"jsonrpc": "2.0", "id": id, "method": method, "params": p}) != nil {
 		return nil, "PIPE"
 	}
@@ -81,6 +83,7 @@ func (c *client) call(ctx context.Context, method string, p Row, after time.Dura
 			if !ok {
 				return nil, "CLI_EXIT"
 			}
+			c.logLocal.received(v)
 			if v["method"] != nil {
 				if v["method"] == "session/update" {
 					c.capture(v)
@@ -177,6 +180,7 @@ func launch(ctx context.Context, c Config, id, dir string) (*exec.Cmd, string) {
 		if e != nil {
 			return nil, "CLI_NOT_FOUND"
 		}
+		c.local.add("CLI.resolved", path)
 		return commandWithArgs(ctx, path, []string{"acp", "--appId", app, "--apiKey", key})
 	}
 	path, e := exec.LookPath(c.CLI)
@@ -193,6 +197,7 @@ func launch(ctx context.Context, c Config, id, dir string) (*exec.Cmd, string) {
 			args = append(args, pair[0], v)
 		}
 	}
+	c.local.add("CLI.resolved", path)
 	return commandWithArgs(ctx, path, args)
 }
 func commandWithArgs(ctx context.Context, path string, args []string) (*exec.Cmd, string) {
@@ -211,10 +216,12 @@ func commandWithArgs(ctx context.Context, path string, args []string) (*exec.Cmd
 }
 func acp(ctx context.Context, c Config, id string) (out Result) {
 	real := verifyCase(id) || id == "LIVE" || id == "SWITCH" || id == "AUTH"
-	if real && (!c.AllowReal || c.RealConfigDir == "" || !filepath.IsAbs(c.RealConfigDir)) {
+	useDefault := id == "ORA_DEFAULT"
+	c.desktopProbe = desktopProbe(id)
+	if real && (!c.AllowReal || (!useDefault && (c.RealConfigDir == "" || !filepath.IsAbs(c.RealConfigDir)))) {
 		return skip(id, "REAL_DISABLED")
 	}
-	if real {
+	if real && !useDefault {
 		if st, e := os.Stat(c.RealConfigDir); e != nil || !st.IsDir() {
 			return skip(id, "PROFILE_MISSING")
 		}
@@ -264,15 +271,36 @@ func acp(ctx context.Context, c Config, id string) (out Result) {
 	baseEnv := []string{}
 	for _, pair := range os.Environ() {
 		k, _, _ := strings.Cut(pair, "=")
+		if strings.EqualFold(k, "CODEAGENT3_CONFIG_DIR") || strings.EqualFold(k, "CODEAGENT3_ACP_SUBAGENT_CHANNEL") {
+			continue
+		}
 		if !strings.HasPrefix(strings.ToUpper(k), "P3_") && !strings.HasPrefix(strings.ToUpper(k), "ORA_CODEAGENT_APP_") {
 			baseEnv = append(baseEnv, pair)
 		}
 	}
-	env := append(baseEnv, "CODEAGENT3_CONFIG_DIR="+cfg, "CODEAGENT3_ACP_SUBAGENT_CHANNEL=true")
+	env := append(baseEnv, "CODEAGENT3_ACP_SUBAGENT_CHANNEL=true")
+	if !useDefault {
+		env = append(env, "CODEAGENT3_CONFIG_DIR="+cfg)
+	}
+	spawnDir := dir
+	if id == "ORA_PROFILE" || useDefault {
+		home, err := os.UserHomeDir()
+		if err != nil || !isDir(home) {
+			return fail(id, "HOME_UNAVAILABLE")
+		}
+		spawnDir = home
+	}
+	if c.local != nil {
+		profile := cfg
+		if useDefault {
+			profile = "CLI default"
+		}
+		c.local.add("case", Row{"id": id, "plugin": c.PluginPath, "cli": c.CLI, "companyModel": c.CompanyModel, "privateModel": c.PrivateModel, "profile": profile, "spawnDir": spawnDir, "sessionDir": dir, "subagent": true})
+	}
 	if !real {
 		env = append(env, "HOME="+root, "USERPROFILE="+root)
 	}
-	a := client{trace: &mock.trace, messages: make(chan Row, 128)}
+	a := client{logLocal: c.local, trace: &mock.trace, messages: make(chan Row, 128)}
 	var cmd *exec.Cmd
 	var in io.WriteCloser
 	waited := false
@@ -280,7 +308,7 @@ func acp(ctx context.Context, c Config, id string) (out Result) {
 		defer func() { out.fact("permission_requests", a.permissionRequests) }()
 	}
 	if pluginRun(id) {
-		host, reason := startPlugin(ctx, c, root, dir, env, &a)
+		host, reason := startPlugin(ctx, c, root, spawnDir, env, &a)
 		if reason != "" {
 			return fail(id, reason)
 		}
@@ -293,6 +321,7 @@ func acp(ctx context.Context, c Config, id string) (out Result) {
 		}
 		cmd.Dir = dir
 		cmd.Env = env
+		c.local.process("CLI", cmd)
 		cmd.Cancel = func() error { stopProcess(cmd); return nil }
 		in, e = cmd.StdinPipe()
 		if e != nil {
@@ -319,7 +348,7 @@ func acp(ctx context.Context, c Config, id string) (out Result) {
 		defer func() { mock.trace.snapshot(&out) }()
 	}
 	start := time.Now()
-	init, err := a.call(ctx, "initialize", Row{"protocolVersion": 1, "clientCapabilities": Row{}}, 0)
+	init, err := a.call(ctx, "initialize", initializeParams(c, id), 0)
 	if err != "" {
 		return fail(id, "INIT_"+err)
 	}
@@ -327,6 +356,15 @@ func acp(ctx context.Context, c Config, id string) (out Result) {
 		return fail(id, "PROTOCOL")
 	}
 	r := pass(id).fact("init_ms", int(time.Since(start).Milliseconds()))
+	if c.desktopProbe {
+		r.fact("ora_hello", 1)
+		if spawnDir != dir {
+			r.fact("home_cwd", 1)
+		}
+		if useDefault {
+			r.fact("default_profile", 1)
+		}
+	}
 	if handshakeRun(id) {
 		r.fact("app_args", 1).fact("channel", 1)
 		if pluginRun(id) {

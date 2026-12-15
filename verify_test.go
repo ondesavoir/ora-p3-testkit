@@ -32,6 +32,22 @@ func simulateVerify(mode string) {
 		r := Row{}
 		switch q["method"] {
 		case "initialize":
+			if want := os.Getenv("TEST_DESKTOP"); want != "" {
+				params := as(q["params"])
+				here, _ := os.Getwd()
+				home, _ := os.UserHomeDir()
+				if str(as(params["clientInfo"])["name"]) != "ora" || str(as(params["clientInfo"])["version"]) != "0.0.0" || as(as(as(params["clientCapabilities"])["session"])["configOptions"]) == nil {
+					return
+				}
+				if (want != "ORA_HELLO") != strings.EqualFold(here, home) {
+					return
+				}
+				_, present := os.LookupEnv("CODEAGENT3_CONFIG_DIR")
+				if present != (want != "ORA_DEFAULT") {
+					return
+				}
+				os.Stderr.WriteString("synthetic stderr")
+			}
 			r["protocolVersion"] = 1
 		case "session/new":
 			r = Row{"sessionId": "secret-sid", "configOptions": options(model)}

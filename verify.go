@@ -147,6 +147,7 @@ func (a *client) verify(ctx context.Context, c Config, sid string, state modelSt
 			a.watch = nil
 		}
 		a.probe = nil
+		a.logLocal.add("reply", Row{"round": i, "text": probe.text, "overflow": probe.overflow, "target": desired})
 		r.fact(fmt.Sprintf("turn_ms%d", i), int(duration.Milliseconds())).fact(k+"chunks", probe.chunks).fact(k+"updates", probe.updates)
 		if probe.used >= 0 {
 			r.fact(k+"context_used", probe.used)

@@ -5,15 +5,23 @@
 
 .waterfall{display:grid;grid-template-columns:92px minmax(60px,1fr) 130px;gap:7px 10px;align-items:center;font:12px/1.6 Consolas,monospace;margin:10px 0}.track{height:12px;background:#edf1f5;border-radius:4px;position:relative}.span{display:block;position:absolute;min-width:3px;height:100%;border-radius:4px;background:#187c71}.span.warn{background:#bc6212}.span.resume{background:#406dc4}.axis{font-size:12px;display:flex;justify-content:space-between;color:#52636a}#timeline[hidden]{display:none}
 </style>
-<header><div><strong>Ora / P3 联调台</strong><div class="grow"></div><span>● 本机运行　·　v1.0.8</span></div></header>
+<header><div><strong>Ora / P3 联调台</strong><div class="grow"></div><span>● 本机运行　·　v1.0.9</span></div></header>
 <main><h1>联调检查</h1><p class="muted">先运行本地自测。测试命令和报告不会自动上传。关闭终端可停止控制台。</p>
-<div class="bar"><select id="mode"><option>工具自测</option><option>轻量诊断</option><option>故障注入</option><option>真机与用量</option><option>完整链路</option><option>Desktop 人工验收</option><option>辅助计费与取消残留</option><option>辅助请求归因</option><option>十轮残留上限</option><option>最终回收</option><option>W3 回复与用量</option><option>W3 切换诊断</option><option>官方插件与应用握手</option></select>
+<div class="bar"><select id="mode"><option>工具自测</option><option>轻量诊断</option><option>故障注入</option><option>真机与用量</option><option>完整链路</option><option>Desktop 人工验收</option><option>辅助计费与取消残留</option><option>辅助请求归因</option><option>十轮残留上限</option><option>最终回收</option><option>W3 回复与用量</option><option>W3 切换诊断</option><option>官方插件与应用握手</option><option>Desktop 环境对照</option></select>
 <button class="primary" id="all">运行本组</button><button id="retry">重跑本组失败项</button><button id="stop" disabled>取消</button><span class="grow"></span><span id="counts"></span></div>
 <div class="layout"><section><div class="card"><h2 id="name"></h2><p id="intro"></p><div id="rows"></div></div>
+<div class="card">
+<label><input type="checkbox" id="recordRaw" checked> 本机保留真实 ACP 测试的原始日志（仅本页内存）</label>
+<details id="rawBox"><summary style="cursor:pointer;font-weight:600;margin:10px 0">本地原始回复、模型标识与日志</summary>
+<p class="hint">原始文本未脱敏，可能包含内部信息。复制前请核对。普通 L1–L3 报告独立生成。</p>
+<div style="display:flex;gap:8px;flex-wrap:wrap"><select id="rawScope"><option>选中项</option><option>当前组</option><option>所有已运行项</option></select><select id="rawKind"><option>回复与模型</option><option>完整日志</option></select></div>
+<textarea id="rawText" readonly spellcheck="false" autocomplete="off" style="box-sizing:border-box;width:100%;margin:12px 0;min-height:250px;resize:vertical;font:13px/1.6 Consolas,monospace;white-space:pre-wrap;overflow-wrap:anywhere"></textarea>
+<button id="rawCopy" class="primary">复制所选原文</button> <button id="rawForget">清除全部原始日志</button>
+<p id="rawMessage" class="muted"></p></details></div>
 <div id="verification" class="card" hidden><h2>逐轮核对</h2><div style="overflow:auto"><table style="width:100%;text-align:left;font-variant-numeric:tabular-nums;line-height:2.3;white-space:nowrap"><thead><tr><th>轮次</th><th>目标</th><th>选择</th><th>回复</th><th>输入</th><th>输出</th><th>总量</th><th>差值</th></tr></thead><tbody id="checks"></tbody></table></div><div class="muted">— 表示未取得或不可比。总量取自 result.usage，差值仅表示相邻两轮的读数变化。</div></div>
 <div id="timeline" class="card" hidden><h2 id="traceTitle">请求时间线</h2><p class="muted" id="traceNote"></p><div class="waterfall" id="bars"></div><div id="traceFoot" class="muted"></div></div>
 <div class="card"><h2>检查说明</h2><div id="help"></div>
-<details><summary>状态含义与数据范围</summary><p>PASS 表示当前观测成立；CHECK 需要人工确认；SKIP 表示条件未满足；FAIL 表示测试未达到要求。SELF 只测试联调工具。原始 CLI 输出、凭据、地址、工号和对话均不进入报告。</p></details>
+<details><summary>状态含义与数据范围</summary><p>PASS 表示当前观测成立；CHECK 需要人工确认；SKIP 表示条件未满足；FAIL 表示测试未达到要求。SELF 只测试联调工具。L1–L3 只含分类和数值。本地原始日志单独展示，可能含完整内部信息。</p></details>
 </div></section>
 <aside class="sticky"><div class="card"><h2>纯文本报告</h2><select id="level"><option>L1 · 本次摘要</option><option>L2 · 选中用例</option><option>L3 · 全部诊断数据</option><option>L3 · 仅当前组</option></select>
 <pre id="report" tabindex="0"></pre><div class="hint">请按公司规定审核预览。L2、L3 含时间线、结构计数及用量，未获准的内容请勿外发。</div>
@@ -36,7 +44,8 @@ const groups=[
  ['每项取消一次，默认观察 300 秒，再检查会话关闭与进程退出。两项约 11 分钟。',['REAP_HANG','回收 · 响应前'],['REAP_IDLE','回收 · 流中']],
  ['建议先单跑 W3_ONLY。可用后分别运行 W3_FIRST 和 SWITCH_VERIFY。真实调用可能计费，每项独立会话三轮。',['W3_ONLY','仅 W3','三轮随机标记验证'],['W3_FIRST','W3 → 私有 → W3'],['SWITCH_VERIFY','私有 → W3 → 私有']],
  ['建议先在交互模式选好 W3 并退出。每项独立启动 CLI。整组最多主动发一轮，切换可能改变默认模型。',['W3_CURRENT','沿用当前 W3','只在初始模型匹配时验证一轮回复'],['W3_SELECT','明确选择 W3','检查选择响应和 1.5 秒内的异步更新，不发提示'],['W3_FROM_PRIVATE','私有 → W3','只切换，不发提示。失败时默认模型可能停留在私有侧'],['W3_REOPEN','重新启动检查','读取新会话的初始选择，不发提示']],
- ['只加载本机获准的官方插件。两条路径各最多一轮，可能计费和更改默认模型。',['APP_CHECK','启动条件检查','不启动 CLI，不读取密钥内容到报告'],['PLUGIN_INIT','真实插件 · 建立会话','不主动发提示'],['PLUGIN_W3','真实插件 · W3 回复与用量','一轮随机题'],['APP_W3','直连对照 · 外部应用身份','仅在已提供一对应用凭据时运行']]
+ ['只加载本机获准的官方插件。两条路径各最多一轮，可能计费和更改默认模型。',['APP_CHECK','启动条件检查','不启动 CLI，不读取密钥内容到报告'],['PLUGIN_INIT','真实插件 · 建立会话','不主动发提示'],['PLUGIN_W3','真实插件 · W3 回复与用量','一轮随机题'],['APP_W3','直连对照 · 外部应用身份','仅在已提供一对应用凭据时运行']],
+ ['普通插件，每项一个新会话和最多一轮真实 W3 提示。先跑 ORA_DEFAULT，再按需对照。默认配置可能使用日常账号并更新模型选择。',['ORA_DEFAULT','主目录启动 · 默认配置','Desktop 握手，不指定配置目录'],['ORA_PROFILE','主目录启动 · 指定配置','Desktop 握手，沿用 realConfigDir'],['ORA_HELLO','临时目录启动 · 指定配置','只对齐握手，便于和旧组 PLUGIN_W3 对比']]
 ]
 let db={},selected='SELF',busy=false,abort,halt=false
 const guides=['先确认 SELF 通过。若 WSL_FAILED，检查终端中的 wsl --list --verbose，参阅 README 的独立启动方式。缺 CLI 时修改 config.json 的 cli；应用握手参数通过本地环境变量提供。','若模型未确认，请选择 L3 · 仅当前组。local_listed 表示候选包含测试模型，select 表示尝试过切换，requests=0 表示模拟端没有收到请求。计数递减仅提示可能重置。','EARLY_RESULT 为提前返回，EARLY_RPC_ERROR 为协议错误。active_end 表示观察结束仍在途的请求数。resume_ok=1 表示原会话已成功恢复。REFUSE 无法直接观测拒连次数。','AUTH 只观测建会话，切模仅在确认模型后发送。用量是否包含缓存与思考须结合内网协议确认。','若 WSL_FAILED，请在 Windows 终端从仓库目录运行 lab.cmd start、lab.cmd test、lab.cmd ledger、lab.cmd stop。START / STOP 使用本地配置指定的脚本。切换策略前后分别运行 GATE、SLA。','人工验收单独标记，不自动认定通过。可在本机对照服务日志，不要把日志原文粘贴到外部。']
@@ -45,6 +54,7 @@ guides.push('title_hits 为 ACP 标题匹配次数，aux_calls 为无工具请�
 guides.push('short_exact 表示短名相同，equivalent 表示完整 ID 已佐证且无同名冲突。rN_w3=1 为公司模型，match=1 为标记匹配。t 为原始总量，delta 为相邻总量差。相同总量不能证明免费，回复匹配也不能证明服务端路由。')
 guides.push('equivalent 表示短名通过完整 ID 核对。other_w3 表示其他公司模型。先看初始选择，再看切换响应和重启后选择。回复分类仅为关键词提示。')
 guides.push('pluginPath 指向可信 .orax 或 main.js，deno 指向本地 Deno。直连对照需要获准的握手环境变量。NO_ENV_PAIR 时可继续插件组，APP_W3 跳过。测试不启用托管路由。')
+guides.push('默认配置与指定配置可能对应不同账号。测试使用临时空白会话目录，不自动授予工具权限。按查看，再展开本地原始日志，可核对模型标识和错误文字。')
 const ids=()=>groups[$('mode').selectedIndex].slice(1)
 function facts(r){return Object.entries(r.Facts||{}).map(([k,v])=>k+'='+v).join(' ')}
 function traceLine(e,i){
@@ -52,11 +62,11 @@ function traceLine(e,i){
 }
 function chart(){
  const panel=$('verification'),table=$('checks'),item=db[selected]
- panel.hidden=!item||!['APP_W3','PLUGIN_W3','W3_CURRENT','W3_ONLY','W3_FIRST','SWITCH_VERIFY'].includes(selected)
+ panel.hidden=!item||!['ORA_DEFAULT','ORA_PROFILE','ORA_HELLO','APP_W3','PLUGIN_W3','W3_CURRENT','W3_ONLY','W3_FIRST','SWITCH_VERIFY'].includes(selected)
  table.replaceChildren()
  if(!panel.hidden){
  const facts=item.Facts||{}
- for(let i=1;i<=(['APP_W3','PLUGIN_W3','W3_CURRENT'].includes(selected)?1:3);i++){
+ for(let i=1;i<=(['ORA_DEFAULT','ORA_PROFILE','ORA_HELLO','APP_W3','PLUGIN_W3','W3_CURRENT'].includes(selected)?1:3);i++){
  const k='r'+i+'_',tr=document.createElement('tr')
  const selectedOK=facts[k+'selected'],match=facts[k+'match']
  for(const v of [i,facts[k+'w3']==null?'—':facts[k+'w3']?'W3':'私有',selectedOK?'已确认':'—',match==null?'—':match?'匹配':'未匹配',facts['input'+i],facts['output'+i],facts['t'+i],facts[k+'delta']]){
@@ -90,12 +100,40 @@ function chart(){
 }
 function preview(){
  let n=$('level').selectedIndex,data=n===1?[db[selected]].filter(Boolean):n===3?ids().map(x=>db[x[0]]).filter(Boolean):Object.values(db)
- let list=['ORA-P3/1.0.8 '+['SUMMARY','CASE','DETAIL','GROUP'][n]]
+ let list=['ORA-P3/1.0.9 '+['SUMMARY','CASE','DETAIL','GROUP'][n]]
  for(const r of data){list.push(r.ID+' '+r.Status+' '+r.Code+(n?' '+r.MS+'ms '+facts(r):''));if(n&&r.Trace)list.push(...r.Trace.map(traceLine))}
  list.push('END '+data.length)
  $('report').textContent=list.join('\n');$('review').checked=false;$('copy').disabled=true;$('msg').textContent=''
 }
+function rawPreview(){
+ const scope=$('rawScope').selectedIndex, full=$('rawKind').selectedIndex===1
+ const rows=(scope===0?[db[selected]]:scope===1?ids().map(([id])=>db[id]):Object.values(db)).filter(r=>r?.LocalLog)
+ const lines=[]
+ for(const r of rows){
+ lines.push('=== '+r.ID+' '+r.Status+' '+r.Code+' ===')
+ if(full){lines.push(facts(r),r.LocalLog);continue}
+ const chunks=[]
+ for(const line of r.LocalLog.split('\n')){
+ const m=line.match(/^(\d+ms) ([^ ]+) (.+)$/)
+ if(!m)continue
+ let x;try{x=JSON.parse(m[3])}catch{continue}
+ if(m[2]==='reply.chunk')chunks.push(x)
+ if(m[2]==='reply'){lines.push('第 '+x.round+' 轮目标 '+x.target,'原始回复',chunks.length?chunks.join(''):x.text);chunks.length=0}
+ if(['case','modelOption','models','CLI','CLI.resolved','agent/start'].includes(m[2]))lines.push(m[1]+' '+m[2]+' '+JSON.stringify(x,null,2))
+ if(m[2]==='ACP.in'&&x.error)lines.push(JSON.stringify(x.error,null,2))
+ }
+ if(chunks.length)lines.push('收到的回复片段',chunks.join(''))
+ if(r.LocalLog.includes('[log limit reached]'))lines.push('[log limit reached]')
+ }
+ $('rawText').value=lines.join('\n')
+ $('rawCopy').disabled=!lines.length
+ $('rawMessage').textContent=lines.length?'范围内有 '+rows.length+' 条结果。复制内容含原文。':'暂无原始日志。开始测试前勾选记录。'
+}
+$('rawScope').onchange=$('rawKind').onchange=rawPreview
+$('rawCopy').onclick=async()=>{const t=$('rawText');try{await navigator.clipboard.writeText(t.value);$('rawMessage').textContent='已复制原文'}catch{t.focus();t.select();$('rawMessage').textContent='已全选，请按 Ctrl+C 复制'}}
+$('rawForget').onclick=()=>{for(const r of Object.values(db))delete r.LocalLog;rawPreview()}
 function display(){
+ rawPreview()
  const m=$('mode').selectedIndex
  $('name').textContent=$('mode').value;$('intro').textContent=groups[m][0];$('help').textContent=guides[m]
  $('rows').replaceChildren()
@@ -117,7 +155,8 @@ function display(){
 }
 async function execute(todo){
  if(busy||!todo.length)return
- if(todo.some(x=>['APP_W3','PLUGIN_W3','PLUGIN_INIT','AUTH','LIVE','SWITCH','CHAT','USAGE','W3_CURRENT','W3_SELECT','W3_FROM_PRIVATE','W3_REOPEN','W3_ONLY','W3_FIRST','SWITCH_VERIFY'].includes(x))&&!confirm('将使用本地获准的测试配置，可能向真实服务发送测试请求并产生费用。继续？'))return
+ if(todo.some(x=>['ORA_DEFAULT','ORA_PROFILE','ORA_HELLO','APP_W3','PLUGIN_W3','PLUGIN_INIT','AUTH','LIVE','SWITCH','CHAT','USAGE','W3_CURRENT','W3_SELECT','W3_FROM_PRIVATE','W3_REOPEN','W3_ONLY','W3_FIRST','SWITCH_VERIFY'].includes(x))&&!confirm('将使用本地获准的测试配置，可能向真实服务发送测试请求并产生费用。继续？'))return
+ if(todo.includes('ORA_DEFAULT')&&!confirm('将使用当前 Windows 用户的默认 CodeAgent 配置和登录身份，可能续期、写入状态或更改默认模型。确认该身份获准测试？'))return
  if(todo.includes('ROUNDTRIP')&&!confirm('仅对内置 WSL 测试栈写入模拟用量并校验重传。继续？'))return
  if(todo.some(x=>['START','STOP'].includes(x))&&!confirm('执行 config.json 配置的 WSL 脚本。已检查脚本和目标环境？'))return
  busy=true;halt=false
@@ -127,7 +166,7 @@ async function execute(todo){
  const since=Date.now()
  const ticker=setInterval(()=>{$('msg').textContent='正在执行 '+id+' · '+Math.floor((Date.now()-since)/1000)+' 秒'},1000)
  const old=db[id]
- try{const res=await fetch('/run/'+id,{method:'POST',headers:{'X-P3-Key':key,'X-Confirm':'yes'},signal:abort.signal});if(!res.ok)throw Error()
+ try{const res=await fetch('/run/'+id,{method:'POST',headers:{'X-P3-Key':key,'X-Confirm':'yes','X-Local-Log':$('recordRaw').checked?'yes':'no','X-Use-Default':id==='ORA_DEFAULT'?'yes':'no'},signal:abort.signal});if(!res.ok)throw Error()
  db[id]=await res.json()}catch{db[id]={ID:id,Status:halt?'SKIP':'FAIL',Code:halt?'CANCELLED':'LOCAL_API',MS:0}}
  clearInterval(ticker)
  if(old)$('diff').textContent=id+'  '+old.Status+' → '+db[id].Status+'　'+old.MS+' → '+db[id].MS+' ms'

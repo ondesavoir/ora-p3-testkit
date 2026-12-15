@@ -22,7 +22,7 @@ import (
 	"time"
 )
 
-const version = "1.0.8"
+const version = "1.0.9"
 
 //go:embed index.html
 var page string
@@ -31,6 +31,9 @@ var page string
 var defaults []byte
 
 type Config struct {
+	DesktopVersion                                               string
+	local                                                        *localLog
+	desktopProbe                                                 bool
 	Deno, PluginPath                                             string
 	CLI, Desktop                                                 string
 	CLIArgs                                                      []string
@@ -121,7 +124,7 @@ func main() {
 	s.Serve(l)
 }
 
-const cases = "APP_CHECK APP_W3 PLUGIN_INIT PLUGIN_W3 W3_CURRENT W3_SELECT W3_FROM_PRIVATE W3_REOPEN W3_ONLY W3_FIRST SWITCH_VERIFY SCALE_HANG SCALE_IDLE REAP_HANG REAP_IDLE SPLIT_OK SPLIT_AUX SPLIT_MAIN BILL7 BILL13 TAIL_HANG TAIL_IDLE SELF ENV CLI DESKTOP WSL INIT MOCK MULTI PROJECT USERONLY BADKEY FORBID ERROR HANG IDLE REFUSE LIVE SWITCH USAGE AUTH GATE SLA CHAT LEDGER ROUNDTRIP START STOP"
+const cases = "APP_CHECK ORA_HELLO ORA_PROFILE ORA_DEFAULT APP_W3 PLUGIN_INIT PLUGIN_W3 W3_CURRENT W3_SELECT W3_FROM_PRIVATE W3_REOPEN W3_ONLY W3_FIRST SWITCH_VERIFY SCALE_HANG SCALE_IDLE REAP_HANG REAP_IDLE SPLIT_OK SPLIT_AUX SPLIT_MAIN BILL7 BILL13 TAIL_HANG TAIL_IDLE SELF ENV CLI DESKTOP WSL INIT MOCK MULTI PROJECT USERONLY BADKEY FORBID ERROR HANG IDLE REFUSE LIVE SWITCH USAGE AUTH GATE SLA CHAT LEDGER ROUNDTRIP START STOP"
 
 func api(c Config, base, key string) http.Handler {
 	var mu sync.Mutex
@@ -152,12 +155,28 @@ func api(c Config, base, key string) http.Handler {
 			return
 		}
 		defer mu.Unlock()
-		if strings.Contains(" APP_W3 PLUGIN_INIT PLUGIN_W3 W3_CURRENT W3_SELECT W3_FROM_PRIVATE W3_REOPEN W3_ONLY W3_FIRST SWITCH_VERIFY LIVE SWITCH USAGE AUTH CHAT ROUNDTRIP START STOP ", " "+id+" ") && r.Header.Get("X-Confirm") != "yes" {
+		if strings.Contains(" ORA_HELLO ORA_PROFILE ORA_DEFAULT APP_W3 PLUGIN_INIT PLUGIN_W3 W3_CURRENT W3_SELECT W3_FROM_PRIVATE W3_REOPEN W3_ONLY W3_FIRST SWITCH_VERIFY LIVE SWITCH USAGE AUTH CHAT ROUNDTRIP START STOP ", " "+id+" ") && r.Header.Get("X-Confirm") != "yes" {
 			http.Error(w, "confirmation needed", 403)
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(run(r.Context(), c, id))
+		cfg := c
+		if id == "ORA_DEFAULT" && r.Header.Get("X-Use-Default") != "yes" {
+			http.Error(w, "profile confirmation needed", 403)
+			return
+		}
+		if r.Header.Get("X-Local-Log") == "yes" && (verifyCase(id) || id == "LIVE" || id == "SWITCH" || id == "AUTH") {
+			cfg.local = &localLog{start: time.Now()}
+		}
+		result := run(r.Context(), cfg, id)
+		if cfg.local != nil {
+			json.NewEncoder(w).Encode(struct {
+				Result
+				LocalLog string
+			}{result, cfg.local.text()})
+			return
+		}
+		json.NewEncoder(w).Encode(result)
 	})
 }
 func run(parent context.Context, c Config, id string) (out Result) {

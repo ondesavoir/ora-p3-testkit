@@ -4,7 +4,7 @@
 
 ## 首次启动
 
-在获准访问此私有仓库的 Windows x64 电脑上打开 PowerShell。
+在获准使用此工具的 Windows x64 电脑上打开 PowerShell。
 
 ```powershell
 git clone https://github.com/ondesavoir/ora-p3-testkit.git
@@ -71,7 +71,7 @@ notepad config.json
 
 - 在获准的空白工程中用真实 Desktop 和对应渠道的 CodeAgent 插件。先检查托管模型唯一性，再测试项目配置覆盖、模型命令、凭据续期及工具调用后的取消。不要在真实工作项目注入故障。
 - 直接 ACP 测试不经过 Desktop 插件。故障组由工具在规定时间主动取消，单独记录从 cancel 到 ACK 的耗时。它不能作为插件自动止损或安全重放的验收证明。
-- 在右侧选择 L1 汇总、L2 单项或 L3 全量数字，审核预览后勾选并复制。优先只发送 L1，再按需补允许披露的 L2。报告只允许固定用例 ID、状态码、整数计数及耗时。没有自动上传、原始对话或文件导出。应用不负责决定公司哪些信息允许外传。不要发送控制台地址、屏幕截图、原始报错、公司域名、密钥或登录信息。
+- 在右侧选择 L1 汇总、L2 单项或 L3 全量数字，审核预览后勾选并复制。优先只发送 L1，再按需补允许披露的 L2。L1–L3 只包括固定用例 ID、状态码、整数计数及耗时。v1.0.9 另有独立的本机原始日志，详见末节。应用不负责决定公司哪些信息允许外传。不要发送控制台地址、屏幕截图、原始报错、公司域名、密钥或登录信息。
 - 建议附上一行人工说明，例如“轻量诊断，真实 CLI，使用本机模拟模型；请按用例编号判断下一步”。不要把真实身份或内网项目名写进说明。
 
 ### 常见结果
@@ -268,3 +268,26 @@ REPLY_VERIFIED 表示三轮回复验证完成且显式总量为正并逐轮增�
 - plugin_started=1 表示宿主已接通插件并完成 ACP 初始化。app_args=1 表示 CLI 启动带有成对应用参数，env_pair=1 仅说明本机环境提供了参数。permission_requests 为观察到的 ACP 权限请求数，工具不会自动授权。
 - PLUGIN_SETUP 或 PLUGIN_PATH 请检查两个本地路径。PLUGIN_ARCHIVE 或 PLUGIN_ENTRY 请确认包内根目录的 main.js。PLUGIN_EOF 或 PLUGIN_START 请确认 Deno 能运行及插件是兼容的普通版。PLUGIN_ENV、PLUGIN_HANDSHAKE、PLUGIN_COMMAND 代表插件要求超出本宿主支持的启动方式。WRAPPER_ARGS 表示 Windows 批处理包装器无法安全传参，可改用获准的原生 CLI。
 - 对照结论只适用于测试配置。即使插件通过，也需对照 CLI 版本、启动入口、配置和服务端证据，再判断原先异常的原因。
+
+## v1.0.9 Desktop 环境对照与原始日志
+
+关闭联调台，执行 `git pull --ff-only` 和 `.\start.cmd`。沿用 v1.0.8 的普通版插件、Deno 和专用登录配置。开始前确认公司默认 CodeAgent 身份也获准用于测试。若只能使用专用配置，跳过 ORA_DEFAULT，分别点选其余两项。每项新建会话，最多主动发送一轮真实 W3 提示，可能产生费用、更新登录状态及默认模型。
+
+参考 Desktop 4be71a72 的 crates/agent-runtime/src/connection/startup.rs，普通插件 d1907ad。选择“Desktop 环境对照”。建议先单跑 ORA_DEFAULT，查看原始回复后再按需补测。旧用例 PLUGIN_W3 位于“官方插件与应用握手”。
+
+| 用例 | ACP 初始化 | agent/start 及 CLI 工作目录 | CODEAGENT3_CONFIG_DIR |
+|---|---|---|---|
+| ORA_DEFAULT | Desktop | 当前系统用户主目录 | 从 CLI 子进程环境移除，由 CLI 自行查找 |
+| ORA_PROFILE | Desktop | 当前系统用户主目录 | 指定 realConfigDir |
+| ORA_HELLO | Desktop | 临时空目录 | 指定 realConfigDir |
+| PLUGIN_W3 | v1.0.8 基线 | 临时空目录 | 指定 realConfigDir |
+
+Desktop 初始化使用协议版本 1、clientCapabilities.session.configOptions 和 clientInfo.name=ora。hostVersion 与 clientInfo.version 默认取该源码工作区版本 0.0.0。若实际构建版本不同，可在 config.json 写入 desktopVersion。各项 session/new 均使用临时空目录，不加载实际工程。轻量宿主继续拒绝授权请求，未复现 Desktop 全部权限、MCP、托管策略、配置同步或发布包环境。模型选择和回复匹配不能证明服务端路由或实际扣费。
+
+### 原始日志
+
+网页默认勾选“本机保留真实 ACP 测试的原始日志”。可在运行前取消。对真实 ACP 会话生效。运行后点“查看”，展开“本地原始回复、模型标识与日志”。选“回复与模型”可查看拼接回复、模型目录、实际标识及工作目录。选“完整日志”可查看采集的 ACP 请求、响应、更新、错误、用量、CLI 和 Deno 标准错误文本。支持选中项、当前组、所有已运行项，点“复制所选原文”即可复制。
+
+原文不做脱敏。日志按解析后的消息重新序列化，时间为本机相对毫秒数。每项最多 4 MiB，达到限制会标记。不会主动转储进程参数、应用密钥、环境变量列表或凭据文件。消息和标准错误本身可能含敏感内容。只在授权范围内复制，不要外发密钥、登录信息或内网敏感内容。L1–L3 保持独立，不会自动附带原文。
+
+日志仅随当前请求返回本机页面，不自动上传或另存日志文件。每个用例保留最后一次结果，可点“清除全部原始日志”保留数值报告，或点“清空记录”移除全部结果。刷新也会清除页面记录，已复制的系统剪贴板需另外管理。CLI 自身的正常配置和会话写入不由此选项控制。

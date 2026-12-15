@@ -61,6 +61,7 @@ func (a *client) observe(ctx context.Context, window time.Duration, sid string, 
 			if !ok {
 				return "CLI_EXIT_AFTER_ACK"
 			}
+			a.logLocal.received(msg)
 			if msg["method"] == "session/update" {
 				a.capture(msg)
 				a.track(msg, "late")

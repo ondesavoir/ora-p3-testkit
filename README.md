@@ -234,3 +234,37 @@ REPLY_VERIFIED 表示三轮回复验证完成且显式总量为正并逐轮增�
 - full 表示有完整 ID 佐证，short_exact 表示短名相同，equivalent 表示短名核对通过。short_matched 统计通过核对的步骤数。若 CLI 始终返回完整 ID，则不需要出现该计数。
 - short_other 表示观测到不同的短名。SHORT_UNCONFIRMED 表示短名缺乏完整 ID 佐证。SHORT_AMBIGUOUS 表示存在同名候选或私有配置冲突。SELECT_CONFLICT 表示模型来源仍有矛盾。保留这些状态，避免通过猜测模型名称发送请求。
 - rN_match、rN_end、w3_verified 用于核对随机回复和结束状态。rN_input_delta、rN_output_delta、rN_delta 分别记录相邻轮次的原始输入、输出和总量之差。缺少读数时省略。w3_zero、w3_unchanged、w3_decreased、w3_incomplete 只对成功验证回复的 W3 轮次分类，按不完整、零、正值持平、下降优先判定。不能把相邻读数差直接当成费用。真实路由和结算需服务端证据。
+
+## v1.0.8 官方插件与应用握手
+
+本组支持真实的 Ora CodeAgent 插件及直连对照。轻量宿主实现插件注册、agent/start、受限子进程桥接、agent/acp 和停止流程。只验证普通模式下的启动、建会话、W3 单轮回复和用量。没有运行 Desktop 的 UI、托管策略、凭据同步、代理和遥测。原有 W3 分组仍为直连。
+
+### 公司电脑准备
+
+1. 关闭联调台，执行 `git pull --ff-only`。保留原 config.json 的 cli、allowReal、realConfigDir 和 companyModel。使用与日常 Ora 相同的受信任 CLI 和专用已登录测试配置。默认 cli 为 codeagent 时，新组优先采用 ORA_CODEAGENT_BIN，随后按 .bat、.exe、.cmd、裸命令查找。显式 cli 路径优先。新组采用插件启动参数，忽略自定义 cliArgs。
+2. 使用公司允许的 Deno 2 运行时和可信官方普通版插件。测试工具不下载或分发这两项。插件可以是根目录包含 main.js 的 .orax、已解包目录或独立打包的 main.js。不要加载来源不明的文件，工具不会代验发行签名。企业托管版需要网络或策略目录时，请使用正式 Desktop 验收。
+3. 在已有 config.json 的大括号内合并下面两个字段，和相邻项目之间保留英文逗号。路径示例仅供替换。Deno 已在 PATH 时可省略 deno。修改后执行 `.\start.cmd`。
+
+```json
+{
+  "pluginPath": "C:/Tools/Ora/ora-space.codeagent.orax",
+  "deno": "C:/Tools/Deno/deno.exe"
+}
+```
+
+### 建议逐项点击
+
+| 用例 | 实际操作 |
+|---|---|
+| APP_CHECK | 只检查本机路径和环境变量是否存在。plugin_file 和 deno 只表示路径检查结果。NO_ENV_PAIR 仍可继续真实插件测试 |
+| PLUGIN_INIT | 启动插件及 CLI，经插件完成 ACP 初始化和建会话，不主动发送提示。PLUGIN_SESSION 不能证明真实推理成功 |
+| PLUGIN_W3 | 重启真实插件，在同一测试配置选择目标 W3，发送一轮随机拼接题。检查 r1_match、r1_end、w3_verified、t1 和 r1_hint_* |
+| APP_W3 | 不经插件，使用获准的 ORA_CODEAGENT_APP_ID 和 ORA_CODEAGENT_APP_API_KEY 直连 CLI 做一轮对照。缺少时跳过。无需从插件提取任何凭据 |
+
+真实插件通过自己的启动逻辑生成握手参数。开发版可能使用环境变量覆盖。只配一个变量时新组停止，避免混用应用身份。若公司未分配独立应用凭据，保留两项未设置即可使用带内置身份的普通插件。不要把凭据放入配置文件、报告或仓库。握手参数会进入 CLI 进程命令行，仅在公司允许的环境运行。API 参数与私有模型 Key 分开管理。
+
+本组使用空工作目录和 realConfigDir。子进程通道开启，插件侧只运行本地打包入口，不授予网络、直接创建进程或任意读写权限。仅接受单个标准 CodeAgent ACP 子进程。模型选择可能改变默认模型。整组最多主动发送两轮，可能产生费用。若只做插件侧验证，依次执行前三项即可。按公司要求审核“L3 · 仅当前组”并只分享允许的内容。
+
+- plugin_started=1 表示宿主已接通插件并完成 ACP 初始化。app_args=1 表示 CLI 启动带有成对应用参数，env_pair=1 仅说明本机环境提供了参数。permission_requests 为观察到的 ACP 权限请求数，工具不会自动授权。
+- PLUGIN_SETUP 或 PLUGIN_PATH 请检查两个本地路径。PLUGIN_ARCHIVE 或 PLUGIN_ENTRY 请确认包内根目录的 main.js。PLUGIN_EOF 或 PLUGIN_START 请确认 Deno 能运行及插件是兼容的普通版。PLUGIN_ENV、PLUGIN_HANDSHAKE、PLUGIN_COMMAND 代表插件要求超出本宿主支持的启动方式。WRAPPER_ARGS 表示 Windows 批处理包装器无法安全传参，可改用获准的原生 CLI。
+- 对照结论只适用于测试配置。即使插件通过，也需对照 CLI 版本、启动入口、配置和服务端证据，再判断原先异常的原因。

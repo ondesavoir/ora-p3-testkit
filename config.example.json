@@ -1,5 +1,7 @@
 {
   "cli": "codeagent",
+  "deno": "deno",
+  "pluginPath": "",
   "desktop": "",
   "cliArgs": [
     "acp"

@@ -16,20 +16,21 @@ import (
 )
 
 type client struct {
-	privateID     string
-	startEvidence *aliasEvidence
-	watch         *modelWatch
-	probe         *replyProbe
-	probeSID      string
-	titleHits     int
-	trace         *timeline
-	update        Row
-	updateSID     string
-	in            io.Writer
-	messages      chan Row
-	seq           int
-	tools         int
-	chunks        int
+	permissionRequests int
+	privateID          string
+	startEvidence      *aliasEvidence
+	watch              *modelWatch
+	probe              *replyProbe
+	probeSID           string
+	titleHits          int
+	trace              *timeline
+	update             Row
+	updateSID          string
+	in                 io.Writer
+	messages           chan Row
+	seq                int
+	tools              int
+	chunks             int
 }
 
 func as(v any) Row     { r, _ := v.(Row); return r }
@@ -97,6 +98,7 @@ func (c *client) call(ctx context.Context, method string, p Row, after time.Dura
 				if v["id"] != nil {
 					reply := Row{"jsonrpc": "2.0", "id": v["id"], "error": Row{"code": -32601, "message": "unsupported by test host"}}
 					if v["method"] == "session/request_permission" {
+						c.permissionRequests++
 						delete(reply, "error")
 						reply["result"] = Row{"outcome": Row{"outcome": "cancelled"}}
 					}
@@ -166,6 +168,17 @@ func launch(ctx context.Context, c Config, id, dir string) (*exec.Cmd, string) {
 		exe, _ := os.Executable()
 		return exec.CommandContext(ctx, exe, "--fixture-cli"), ""
 	}
+	if id == "APP_W3" {
+		app, key := appPair()
+		if app == "" || key == "" {
+			return nil, "APP_PAIR_REQUIRED"
+		}
+		path, e := cliPath(c)
+		if e != nil {
+			return nil, "CLI_NOT_FOUND"
+		}
+		return commandWithArgs(ctx, path, []string{"acp", "--appId", app, "--apiKey", key})
+	}
 	path, e := exec.LookPath(c.CLI)
 	if e != nil {
 		return nil, "CLI_NOT_FOUND"
@@ -180,6 +193,9 @@ func launch(ctx context.Context, c Config, id, dir string) (*exec.Cmd, string) {
 			args = append(args, pair[0], v)
 		}
 	}
+	return commandWithArgs(ctx, path, args)
+}
+func commandWithArgs(ctx context.Context, path string, args []string) (*exec.Cmd, string) {
 	if runtime.GOOS == "windows" && (strings.EqualFold(filepath.Ext(path), ".bat") || strings.EqualFold(filepath.Ext(path), ".cmd")) {
 		if strings.ContainsAny(path, "%!&|^<>\r\n") {
 			return nil, "WRAPPER_PATH"
@@ -203,10 +219,10 @@ func acp(ctx context.Context, c Config, id string) (out Result) {
 			return skip(id, "PROFILE_MISSING")
 		}
 	}
-	if real && id != "AUTH" && id != "W3_ONLY" && (!diagnosis(id) || id == "W3_FROM_PRIVATE") && (!strings.HasPrefix(c.PrivateModel, "config/") || c.PrivateModel == "config/") {
+	if real && !handshakeRun(id) && id != "AUTH" && id != "W3_ONLY" && (!diagnosis(id) || id == "W3_FROM_PRIVATE") && (!strings.HasPrefix(c.PrivateModel, "config/") || c.PrivateModel == "config/") {
 		return skip(id, "MODEL_REQUIRED")
 	}
-	if (verifyCase(id) || id == "SWITCH") && (!strings.HasPrefix(c.CompanyModel, "w3/") || c.CompanyModel == "w3/") {
+	if id != "PLUGIN_INIT" && (verifyCase(id) || id == "SWITCH") && (!strings.HasPrefix(c.CompanyModel, "w3/") || c.CompanyModel == "w3/") {
 		return skip(id, "MODEL_REQUIRED")
 	}
 	root, e := os.MkdirTemp("", "ora-p3-")
@@ -236,12 +252,15 @@ func acp(ctx context.Context, c Config, id string) (out Result) {
 			}
 		}
 	}
-	cmd, why := launch(ctx, c, id, dir)
-	if why != "" {
-		return fail(id, why)
+	if handshakeRun(id) {
+		app, key := appPair()
+		if (app == "") != (key == "") {
+			return skip(id, "PARTIAL_APP_PAIR")
+		}
+		if id == "APP_W3" && app == "" {
+			return skip(id, "APP_PAIR_REQUIRED")
+		}
 	}
-	cmd.Dir = dir
-	cmd.Cancel = func() error { stopProcess(cmd); return nil }
 	baseEnv := []string{}
 	for _, pair := range os.Environ() {
 		k, _, _ := strings.Cut(pair, "=")
@@ -249,34 +268,56 @@ func acp(ctx context.Context, c Config, id string) (out Result) {
 			baseEnv = append(baseEnv, pair)
 		}
 	}
-	cmd.Env = append(baseEnv, "CODEAGENT3_CONFIG_DIR="+cfg, "CODEAGENT3_ACP_SUBAGENT_CHANNEL=true")
+	env := append(baseEnv, "CODEAGENT3_CONFIG_DIR="+cfg, "CODEAGENT3_ACP_SUBAGENT_CHANNEL=true")
 	if !real {
-		cmd.Env = append(cmd.Env, "HOME="+root, "USERPROFILE="+root)
+		env = append(env, "HOME="+root, "USERPROFILE="+root)
 	}
-	in, e := cmd.StdinPipe()
-	if e != nil {
-		return fail(id, "PIPE")
-	}
-	stdout, e := cmd.StdoutPipe()
-	if e != nil {
-		return fail(id, "PIPE")
-	}
-	if cmd.Start() != nil {
-		return fail(id, "SPAWN")
-	}
+	a := client{trace: &mock.trace, messages: make(chan Row, 128)}
+	var cmd *exec.Cmd
+	var in io.WriteCloser
 	waited := false
-	defer func() {
-		if !waited {
-			in.Close()
-			stopProcess(cmd)
-			cmd.Wait()
+	if handshakeRun(id) {
+		defer func() { out.fact("permission_requests", a.permissionRequests) }()
+	}
+	if pluginRun(id) {
+		host, reason := startPlugin(ctx, c, root, dir, env, &a)
+		if reason != "" {
+			return fail(id, reason)
 		}
-	}()
-	a := client{trace: &mock.trace, in: in, messages: make(chan Row, 128)}
+		defer host.close()
+	} else {
+		var why string
+		cmd, why = launch(ctx, c, id, dir)
+		if why != "" {
+			return fail(id, why)
+		}
+		cmd.Dir = dir
+		cmd.Env = env
+		cmd.Cancel = func() error { stopProcess(cmd); return nil }
+		in, e = cmd.StdinPipe()
+		if e != nil {
+			return fail(id, "PIPE")
+		}
+		stdout, e := cmd.StdoutPipe()
+		if e != nil {
+			return fail(id, "PIPE")
+		}
+		if cmd.Start() != nil {
+			return fail(id, "SPAWN")
+		}
+		a.in = in
+		defer func() {
+			if !waited {
+				in.Close()
+				stopProcess(cmd)
+				cmd.Wait()
+			}
+		}()
+		go a.read(stdout)
+	}
 	if !real {
 		defer func() { mock.trace.snapshot(&out) }()
 	}
-	go a.read(stdout)
 	start := time.Now()
 	init, err := a.call(ctx, "initialize", Row{"protocolVersion": 1, "clientCapabilities": Row{}}, 0)
 	if err != "" {
@@ -286,6 +327,18 @@ func acp(ctx context.Context, c Config, id string) (out Result) {
 		return fail(id, "PROTOCOL")
 	}
 	r := pass(id).fact("init_ms", int(time.Since(start).Milliseconds()))
+	if handshakeRun(id) {
+		r.fact("app_args", 1).fact("channel", 1)
+		if pluginRun(id) {
+			r.fact("plugin_started", 1)
+		}
+		app, _ := appPair()
+		if app != "" {
+			r.fact("env_pair", 1)
+		} else {
+			r.fact("env_pair", 0)
+		}
+	}
 	if id == "INIT" {
 		return r
 	}
@@ -313,6 +366,10 @@ func acp(ctx context.Context, c Config, id string) (out Result) {
 	}
 	a.startEvidence = nil
 	model := state.id
+	if id == "PLUGIN_INIT" {
+		delete(r.Facts, "requests")
+		return outcome(r, "PASS", "PLUGIN_SESSION")
+	}
 	if id == "AUTH" {
 		return review(id, "SESSION_ONLY")
 	}

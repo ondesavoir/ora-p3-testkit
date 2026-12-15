@@ -82,6 +82,9 @@ func (a *client) observe(ctx context.Context, window time.Duration, sid string, 
 				}
 			}
 			if msg["method"] != nil && msg["id"] != nil {
+				if msg["method"] == "session/request_permission" {
+					a.permissionRequests++
+				}
 				if json.NewEncoder(a.in).Encode(Row{"jsonrpc": "2.0", "id": msg["id"], "error": Row{"code": -32601, "message": "unsupported by test host"}}) != nil {
 					return "PIPE"
 				}

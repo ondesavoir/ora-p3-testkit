@@ -9,7 +9,7 @@ import (
 )
 
 func verifyCase(id string) bool {
-	return diagnosis(id) || id == "W3_ONLY" || id == "W3_FIRST" || id == "SWITCH_VERIFY"
+	return handshakeRun(id) || diagnosis(id) || id == "W3_ONLY" || id == "W3_FIRST" || id == "SWITCH_VERIFY"
 }
 
 type replyProbe struct {
@@ -96,12 +96,12 @@ func (a *client) verify(ctx context.Context, c Config, sid string, state modelSt
 	last := -1
 	code := "REPLY_VERIFIED"
 	rounds := 3
-	if diagnosis(r.ID) {
+	if diagnosis(r.ID) || handshakeRun(r.ID) {
 		rounds = 1
 	}
 	for i := 1; i <= rounds; i++ {
 		k := fmt.Sprintf("r%d_", i)
-		w3 := diagnosis(r.ID) || r.ID == "W3_ONLY" || (r.ID == "W3_FIRST" && i != 2) || (r.ID == "SWITCH_VERIFY" && i == 2)
+		w3 := handshakeRun(r.ID) || diagnosis(r.ID) || r.ID == "W3_ONLY" || (r.ID == "W3_FIRST" && i != 2) || (r.ID == "SWITCH_VERIFY" && i == 2)
 		desired := c.PrivateModel
 		if w3 {
 			desired = c.CompanyModel

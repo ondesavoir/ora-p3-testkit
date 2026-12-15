@@ -28,6 +28,9 @@ func TestMain(m *testing.M) {
 }
 func testCLI() {
 	if mode := os.Getenv("TEST_VERIFY"); mode != "" {
+		if len(os.Args) > 2 && (len(os.Args) != 6 || os.Args[2] != "--appId" || os.Args[3] != "fixture-app" || os.Args[4] != "--apiKey" || os.Args[5] != "fixture-secret" || os.Getenv("CODEAGENT3_ACP_SUBAGENT_CHANNEL") != "true" || os.Getenv("ORA_CODEAGENT_APP_API_KEY") != "") {
+			return
+		}
 		simulateVerify(mode)
 		return
 	}

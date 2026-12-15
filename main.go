@@ -22,7 +22,7 @@ import (
 	"time"
 )
 
-const version = "1.0.2"
+const version = "1.0.3"
 
 //go:embed index.html
 var page string
@@ -33,7 +33,7 @@ var defaults []byte
 type Config struct {
 	CLI, Desktop                                                 string
 	CLIArgs                                                      []string
-	ObserveMS, TimeoutSec, CancelSec, Rounds                     int
+	TailSec, ObserveMS, TimeoutSec, CancelSec, Rounds            int
 	AllowReal                                                    bool
 	RealConfigDir, PrivateModel, CompanyModel                    string
 	Gateway, Management, WSLDistro, WSLStart, WSLLedger, WSLStop string
@@ -63,6 +63,9 @@ func load() (c Config) {
 		if e != nil || d.Decode(&c) != nil || d.Decode(new(any)) != io.EOF {
 			log.Fatal("Invalid config.json. Compare with config.example.json.")
 		}
+	}
+	if c.TailSec != 30 && c.TailSec != 60 {
+		log.Fatal("tailSec must be 30 or 60")
 	}
 	if c.ObserveMS < 200 || c.ObserveMS > 15000 {
 		log.Fatal("observeMS must be 200..15000")
@@ -114,7 +117,7 @@ func main() {
 	s.Serve(l)
 }
 
-const cases = "SELF ENV CLI DESKTOP WSL INIT MOCK MULTI PROJECT USERONLY BADKEY FORBID ERROR HANG IDLE REFUSE LIVE SWITCH USAGE AUTH GATE SLA CHAT LEDGER ROUNDTRIP START STOP"
+const cases = "BILL7 BILL13 TAIL_HANG TAIL_IDLE SELF ENV CLI DESKTOP WSL INIT MOCK MULTI PROJECT USERONLY BADKEY FORBID ERROR HANG IDLE REFUSE LIVE SWITCH USAGE AUTH GATE SLA CHAT LEDGER ROUNDTRIP START STOP"
 
 func api(c Config, base, key string) http.Handler {
 	var mu sync.Mutex
@@ -161,7 +164,11 @@ func run(parent context.Context, c Config, id string) (out Result) {
 		}
 		out.MS = time.Since(t).Milliseconds()
 	}()
-	ctx, cancel := context.WithTimeout(parent, time.Duration(c.TimeoutSec)*time.Second)
+	budget := time.Duration(c.TimeoutSec) * time.Second
+	if residual(id) {
+		budget += time.Duration(c.TailSec+c.Rounds*c.CancelSec)*time.Second + time.Duration(c.Rounds-1)*time.Duration(c.ObserveMS)*time.Millisecond
+	}
+	ctx, cancel := context.WithTimeout(parent, budget)
 	defer cancel()
 	switch id {
 	case "ENV":

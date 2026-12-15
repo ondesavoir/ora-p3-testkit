@@ -15,6 +15,8 @@ const maxTrace = 32
 
 // Only numeric observations and fixed categories cross the local API.
 type RequestEvent struct {
+	Tokens                                             int `json:",omitempty"`
+	Hints                                              [3]bool
 	StartMS, EndMS                                     int64
 	Turn, Active, Messages, Users, Tools, Stream, HTTP int
 	Kind                                               string
@@ -153,7 +155,16 @@ func (t *timeline) classify(e *RequestEvent, q Row, id string) string {
 			e.Stream = 1
 		}
 	}
-	if t.recovering && kind == "resume" && e.Turn == 2 {
+	if billing(id) || residual(id) {
+		e.Hints = instructionHints(messages)
+	}
+	switch id {
+	case "TAIL_HANG":
+		id = "HANG"
+	case "TAIL_IDLE":
+		id = "IDLE"
+	}
+	if t.recovering && kind == "resume" && e.Turn >= 2 {
 		t.recoveryHits++
 		id = "OK"
 	}

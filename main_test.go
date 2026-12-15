@@ -27,6 +27,10 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 func testCLI() {
+	if style := os.Getenv("TEST_PAIR"); style != "" {
+		simulatedPair(style)
+		return
+	}
 	d := json.NewDecoder(os.Stdin)
 	w := json.NewEncoder(os.Stdout)
 	var v Row

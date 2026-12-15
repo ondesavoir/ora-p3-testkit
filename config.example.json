@@ -7,6 +7,7 @@
   "timeoutSec": 45,
   "cancelSec": 5,
   "observeMS": 2000,
+  "tailSec": 60,
   "rounds": 3,
   "allowReal": false,
   "privateModel": "",

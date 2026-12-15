@@ -306,6 +306,12 @@ func acp(ctx context.Context, c Config, id string) (out Result) {
 		}
 		model = state.id
 	}
+	if billing(id) {
+		return a.bill(ctx, mock, sid, r, c)
+	}
+	if residual(id) {
+		return a.tail(ctx, mock, sid, r, c)
+	}
 	n := 1
 	if id == "MULTI" || id == "LIVE" || id == "SELF" {
 		n = c.Rounds

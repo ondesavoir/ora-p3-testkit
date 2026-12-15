@@ -61,9 +61,18 @@ func newMock(id string) *mockServer {
 			}
 			return
 		}
+		total, output := 17, 5
+		if billing(id) && event.Tools == 0 {
+			total, output = 7, 2
+			if id == "BILL13" {
+				total, output = 13, 4
+			}
+		}
 		if !stream && mode != "IDLE" {
 			w.Header().Set("Content-Type", "application/json")
-			io.WriteString(w, `{"id":"p3","object":"chat.completion","model":"p3-local","choices":[{"index":0,"message":{"role":"assistant","content":"OK"},"finish_reason":"stop"}],"usage":{"prompt_tokens":12,"completion_tokens":5,"total_tokens":17}}`)
+			if _, err := fmt.Fprintf(w, `{"id":"p3","object":"chat.completion","model":"p3-local","choices":[{"index":0,"message":{"role":"assistant","content":"OK"},"finish_reason":"stop"}],"usage":{"prompt_tokens":%d,"completion_tokens":%d,"total_tokens":%d}}`, total-output, output, total); err == nil && billing(id) {
+				m.trace.sent(event, total)
+			}
 			return
 		}
 		w.Header().Set("Content-Type", "text/event-stream")
@@ -76,7 +85,9 @@ func newMock(id string) *mockServer {
 			}
 			return
 		}
-		fmt.Fprint(w, `data: {"id":"p3","object":"chat.completion.chunk","model":"p3-local","choices":[{"index":0,"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":12,"completion_tokens":5,"total_tokens":17}}`+"\n\ndata: [DONE]\n\n")
+		if _, err := fmt.Fprintf(w, `data: {"id":"p3","object":"chat.completion.chunk","model":"p3-local","choices":[{"index":0,"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":%d,"completion_tokens":%d,"total_tokens":%d}}`+"\n\ndata: [DONE]\n\n", total-output, output, total); err == nil && billing(id) {
+			m.trace.sent(event, total)
+		}
 	}))
 	m.url = m.server.URL
 	if id == "REFUSE" {

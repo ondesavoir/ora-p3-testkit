@@ -54,7 +54,7 @@ notepad config.json
 
 若企业版本要求应用握手参数，程序读取当前进程的 `ORA_CODEAGENT_APP_ID` 和 `ORA_CODEAGENT_APP_API_KEY`，按 CLI 约定附加 --appId 和 --apiKey。仅按内网批准方式注入。此方式会让参数出现在子进程命令行，若企业禁止，改用企业提供的已授权启动程序。不要将它们贴到报告或提交到仓库。批处理包装器遇到特殊字符会拒绝启动，优先指定原生可执行文件。
 
-轻量模式在临时目录生成模拟配置，用 CODEAGENT3_CONFIG_DIR 指定，并将 HOME 和 USERPROFILE 指向临时根目录。首次模型不是预期的 config/p3-local 时不会发送测试 prompt。工具不授予 ACP 工具执行权限。真实 CLI 是独立程序，临时目录不提供操作系统沙箱，CLI 可能自行访问公司登录或更新服务。请使用获准的测试环境。若真实 CLI 模拟模式要求登录，请记录 INIT/SESSION 的结果，在公司内查明支持的登录方式，不要把真实凭据复制到工具目录。
+轻量模式在临时目录生成模拟配置，用 CODEAGENT3_CONFIG_DIR 指定，并将 HOME 和 USERPROFILE 指向临时根目录。工具会尝试确认本机测试模型，必要时在临时会话显式选择 config/p3-local。没有确认成功时不会发送测试 prompt。工具不授予 ACP 工具执行权限。真实 CLI 是独立程序，临时目录不提供操作系统沙箱，CLI 可能自行访问公司登录或更新服务。请使用获准的测试环境。若真实 CLI 模拟模式要求登录，请记录 INIT/SESSION 的结果，在公司内查明支持的登录方式，不要把真实凭据复制到工具目录。
 
 ## 真实调用和计数
 
@@ -80,7 +80,7 @@ notepad config.json
 |---|---|
 | CLI_NOT_FOUND / SPAWN / WRAPPER_ARGS | 确认路径、启动方式、包装器参数和企业应用许可 |
 | INIT_CLI_EXIT / INIT_RPC_ERROR | 核对 CLI 的 acp 入口、版本和应用握手要求 |
-| LOCAL_MODEL_NOT_CONFIRMED / NO_LOCAL_REQUEST | 检查模型 ID、配置来源和 CLI 对本机 OpenAI 兼容服务的支持 |
+| LOCAL_NOT_LISTED / LOCAL_UNVERIFIED / NO_LOCAL_REQUEST | 检查模型 ID、配置来源和 CLI 对本机 OpenAI 兼容服务的支持 |
 | EARLY_OR_ERROR | 错误提前返回，未能确认取消路径。分别核对请求次数、耗时和 CLI 日志 |
 | CANCEL_UNCONFIRMED | 未收到 cancelled 结果。检查 CLI 内部重试是否仍在运行 |
 | WSL_FAILED | 运行 wsl --list --verbose，再用 lab.cmd；查看内网专用实验目录的 lab.log |
@@ -98,3 +98,12 @@ go build -trimpath -buildvcs=false -ldflags="-s -w" -o ora-p3.exe .
 ```
 
 本地重编译会改变哈希，直接运行自行构建的 exe。此仓库的 Git 版本可用于定位测试工具版本。公司真实 CLI、W3、SSO、Desktop 正式包及真实计费结果仍需在公司环境验证。
+
+## v1.0.1 模型诊断
+
+首次复测请在“轻量诊断”点“运行本组”，然后选“L3 · 仅当前组”。全量报告保留本页所有已经运行的用例。每个编号只保留最近一次结果。两项配置观察用例只读建会话时的模型选择，不主动切换，避免影响观测。
+
+- init_ms 和 new_ms 分开显示初始化与建会话耗时。option_count、model_options、catalog 分别为配置项数、模型选择器数和候选 ID 数。via_option、via_models 和 update 表示在响应或对应会话的通知里观察到了哪些字段。
+- bare 表示收到短名称，resolved 表示可唯一还原。local、project、other_config、company、other、missing 仅表示分类，不会输出原始名称。local_listed 表示存在本机候选。
+- select=1 表示向临时会话发起本机模型选择，after_ 表示选择后的回报。LOCAL_SELECT_UNCONFIRMED 表示选择响应仍未确认模型。MODEL_CONFLICT 或 MODEL_AMBIGUOUS 表示不同来源冲突或多个候选同名，此时不向模型发起提示。
+- requests 为本机模拟服务观测到的请求数。对照 PROJECT 和 USERONLY 的分类可以判断项目设置是否影响本轮选择。不能由 UNCONFIRMED_MODEL 直接判定配置覆盖或用量错误。

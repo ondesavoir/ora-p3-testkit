@@ -16,11 +16,13 @@ import (
 )
 
 type client struct {
-	in       io.Writer
-	messages chan Row
-	seq      int
-	tools    int
-	chunks   int
+	update    Row
+	updateSID string
+	in        io.Writer
+	messages  chan Row
+	seq       int
+	tools     int
+	chunks    int
 }
 
 func as(v any) Row     { r, _ := v.(Row); return r }
@@ -41,6 +43,8 @@ func (c *client) read(out io.Reader) {
 	}
 }
 func (c *client) call(ctx context.Context, method string, p Row, after time.Duration) (Row, string) {
+	c.update = nil
+	c.updateSID = ""
 	c.seq++
 	id := c.seq
 	enc := json.NewEncoder(c.in)
@@ -68,6 +72,7 @@ func (c *client) call(ctx context.Context, method string, p Row, after time.Dura
 			}
 			if v["method"] != nil {
 				if v["method"] == "session/update" {
+					c.capture(v)
 					switch as(as(v["params"])["update"])["sessionUpdate"] {
 					case "tool_call":
 						c.tools++
@@ -104,17 +109,6 @@ func (c *client) call(ctx context.Context, method string, p Row, after time.Dura
 }
 func options(m string) []Row {
 	return []Row{{"id": "model", "category": "model", "name": "Model", "type": "select", "currentValue": m, "options": []Row{{"name": "Test", "value": m}}}}
-}
-func current(r Row) string {
-	if a, ok := r["configOptions"].([]any); ok {
-		for _, x := range a {
-			v := as(x)
-			if v["id"] == "model" || v["category"] == "model" {
-				return str(v["currentValue"])
-			}
-		}
-	}
-	return str(as(r["models"])["currentModelId"])
 }
 func number(r Row, names ...string) int {
 	for _, k := range names {
@@ -211,14 +205,14 @@ func acp(ctx context.Context, c Config, id string) Result {
 	if real {
 		cfg = c.RealConfigDir
 	} else {
-		s := Row{"provider": "config", "model": "config/p3-local", "enterprise": Row{"mainModel": "p3-local", "apiBaseUrl": mock.url + "/v1", "apiKey": "local-fixture"}}
+		s := Row{"provider": "config", "model": "p3-local", "enterprise": Row{"mainModel": "p3-local", "apiBaseUrl": mock.url + "/v1", "apiKey": "local-fixture"}}
 		if !writeConfig(cfg, s) {
 			return fail(id, "CONFIG_WRITE")
 		}
 		if id == "PROJECT" || id == "USERONLY" {
 			folder := filepath.Join(dir, ".cac")
 			os.Mkdir(folder, 0700)
-			if !writeConfig(folder, Row{"model": "config/p3-project"}) {
+			if !writeConfig(folder, Row{"provider": "config", "model": "p3-project"}) {
 				return fail(id, "CONFIG_WRITE")
 			}
 		}
@@ -254,6 +248,7 @@ func acp(ctx context.Context, c Config, id string) Result {
 	defer func() { in.Close(); stopProcess(cmd); cmd.Wait() }()
 	a := client{in: in, messages: make(chan Row, 128)}
 	go a.read(out)
+	start := time.Now()
 	init, err := a.call(ctx, "initialize", Row{"protocolVersion": 1, "clientCapabilities": Row{}}, 0)
 	if err != "" {
 		return fail(id, "INIT_"+err)
@@ -261,10 +256,11 @@ func acp(ctx context.Context, c Config, id string) Result {
 	if number(init, "protocolVersion") != 1 {
 		return fail(id, "PROTOCOL")
 	}
-	r := pass(id)
+	r := pass(id).fact("init_ms", int(time.Since(start).Milliseconds()))
 	if id == "INIT" {
 		return r
 	}
+	start = time.Now()
 	session, err := a.call(ctx, "session/new", Row{"cwd": dir, "mcpServers": []string{}}, 0)
 	if err != "" {
 		return fail(id, "SESSION_"+err)
@@ -273,21 +269,31 @@ func acp(ctx context.Context, c Config, id string) Result {
 	if sid == "" {
 		return fail(id, "NO_SESSION")
 	}
-	model := current(session)
+	r.fact("new_ms", int(time.Since(start).Milliseconds())).fact("requests", 0)
+	state := a.state(session, sid, nil, r.Facts)
+	model := state.id
 	if id == "AUTH" {
 		return review(id, "SESSION_ONLY")
 	}
 	if id == "PROJECT" || id == "USERONLY" {
 		if model == "config/p3-project" {
-			return review(id, "PROJECT_OVERRIDE")
+			r.Status = "CHECK"
+			r.Code = "PROJECT_OVERRIDE"
+			return r
 		}
 		if model != "config/p3-local" {
-			return review(id, "UNCONFIRMED_MODEL")
+			r.Status = "CHECK"
+			r.Code = "UNCONFIRMED_MODEL"
+			return r
 		}
 		return r
 	}
-	if !real && model != "config/p3-local" {
-		return fail(id, "LOCAL_MODEL_NOT_CONFIRMED")
+	if !real {
+		state, r = a.local(ctx, sid, state, r)
+		if r.Status == "FAIL" {
+			return r
+		}
+		model = state.id
 	}
 	n := 1
 	if id == "MULTI" || id == "LIVE" || id == "SELF" {
@@ -306,8 +312,9 @@ func acp(ctx context.Context, c Config, id string) Result {
 				desired = c.CompanyModel
 			}
 			if model != desired {
-				changed, err := a.call(ctx, "session/set_config_option", Row{"sessionId": sid, "configId": "model", "value": desired}, 0)
-				if err != "" || current(changed) != desired {
+				changed, err := a.call(ctx, "session/set_config_option", Row{"sessionId": sid, "configId": state.selector, "value": desired}, 0)
+				state = a.state(changed, sid, state.catalog, map[string]int64{})
+				if err != "" || state.id != desired {
 					return fail(id, "SWITCH_NOT_CONFIRMED").fact("step", i)
 				}
 				model = desired
@@ -360,7 +367,9 @@ func acp(ctx context.Context, c Config, id string) Result {
 			return r
 		}
 		if !real && mock.calls.Load() < int64(i) {
-			return fail(id, "NO_LOCAL_REQUEST")
+			r.Status = "FAIL"
+			r.Code = "NO_LOCAL_REQUEST"
+			return r
 		}
 		total := usage(r, as(v["usage"]), i)
 		if total < 0 {
@@ -372,7 +381,9 @@ func acp(ctx context.Context, c Config, id string) Result {
 		last = total
 	}
 	if a.chunks == 0 {
-		return fail(id, "NO_OUTPUT")
+		r.Status = "FAIL"
+		r.Code = "NO_OUTPUT"
+		return r
 	}
 	if missing {
 		r.Status = "CHECK"

@@ -34,6 +34,13 @@ func testCLI() {
 	json.Unmarshal(b, &v)
 	base := str(as(v["enterprise"])["apiBaseUrl"])
 	model := "config/p3-local"
+	if os.Getenv("TEST_MODEL") == "unknown" {
+		model = "w3/do-not-export"
+	}
+	style := os.Getenv("TEST_MODEL")
+	if style == "other" || style == "silent" {
+		model = "w3/do-not-export"
+	}
 	var pending any
 	for {
 		var q Row
@@ -47,10 +54,28 @@ func testCLI() {
 			r["protocolVersion"] = 1
 		case "session/new":
 			r = Row{"sessionId": "do-not-export", "configOptions": options(model)}
+			if style == "other" || style == "silent" || style == "bare" {
+				r = selection(model, "config/p3-local", "w3/do-not-export")
+				r["sessionId"] = "do-not-export"
+				if style == "bare" {
+					r = selection("p3-local", "config/p3-local", "w3/do-not-export")
+					r["sessionId"] = "do-not-export"
+				}
+			}
 		case "session/set_config_option":
 			model = str(as(q["params"])["value"])
-			r["configOptions"] = options(model)
+			if style != "silent" {
+				r["configOptions"] = options(model)
+			}
 		case "session/prompt":
+			if style == "bare" || style == "other" {
+				resp, err := http.Post(base+"/chat/completions", "application/json", strings.NewReader("{}"))
+				if err != nil {
+					return
+				}
+				io.Copy(io.Discard, resp.Body)
+				resp.Body.Close()
+			}
 			if os.Getenv("TEST_CANCEL") == "1" {
 				pending = id
 				go func() {

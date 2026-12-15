@@ -8,7 +8,9 @@ import (
 	"time"
 )
 
-func verifyCase(id string) bool { return id == "W3_ONLY" || id == "W3_FIRST" || id == "SWITCH_VERIFY" }
+func verifyCase(id string) bool {
+	return diagnosis(id) || id == "W3_ONLY" || id == "W3_FIRST" || id == "SWITCH_VERIFY"
+}
 
 type replyProbe struct {
 	sid, desired          string
@@ -28,7 +30,7 @@ func (p *replyProbe) capture(params Row) {
 		p.chunks++
 		content := as(u["content"])
 		s := str(content["text"])
-		if content["type"] != "text" || len(p.text)+len(s) > 256 {
+		if content["type"] != "text" || len(p.text)+len(s) > 2048 {
 			p.overflow = true
 			return
 		}
@@ -99,9 +101,13 @@ func measure(r Result, reply Row, i int) int {
 func (a *client) verify(ctx context.Context, c Config, sid string, state modelState, r Result) Result {
 	last := -1
 	code := "REPLY_VERIFIED"
-	for i := 1; i <= 3; i++ {
+	rounds := 3
+	if diagnosis(r.ID) {
+		rounds = 1
+	}
+	for i := 1; i <= rounds; i++ {
 		k := fmt.Sprintf("r%d_", i)
-		w3 := r.ID == "W3_ONLY" || (r.ID == "W3_FIRST" && i != 2) || (r.ID == "SWITCH_VERIFY" && i == 2)
+		w3 := diagnosis(r.ID) || r.ID == "W3_ONLY" || (r.ID == "W3_FIRST" && i != 2) || (r.ID == "SWITCH_VERIFY" && i == 2)
 		desired := c.PrivateModel
 		if w3 {
 			desired = c.CompanyModel
@@ -113,10 +119,10 @@ func (a *client) verify(ctx context.Context, c Config, sid string, state modelSt
 			return outcome(r, "FAIL", "MODEL_CONFLICT")
 		}
 		if state.id != desired {
-			changed, why := a.call(ctx, "session/set_config_option", Row{"sessionId": sid, "configId": state.selector, "value": desired}, 0)
-			state = a.state(changed, sid, state.catalog, map[string]int64{})
-			if why != "" || state.id != desired || state.conflict || state.ambiguous {
-				return outcome(r, "FAIL", "SWITCH_NOT_CONFIRMED")
+			var why string
+			state, why = a.selectTarget(ctx, sid, desired, k+"set_", state, r)
+			if why != "" {
+				return outcome(r, "FAIL", why)
 			}
 			r.Facts["switches"]++
 		}
@@ -133,11 +139,18 @@ func (a *client) verify(ctx context.Context, c Config, sid string, state modelSt
 		expected := "P3_" + nonce
 		question := fmt.Sprintf("Join the following two strings without spaces. Reply only with the joined string, no quotes or formatting. Do not use tools or access files. First string: P3_%s Second string: %s", nonce[:5], nonce[5:])
 		probe := &replyProbe{sid: sid, desired: desired, catalog: state.catalog, used: -1}
+		w := a.startWatch(sid, desired, k+"prompt_", state, r)
 		a.probe = probe
 		start := time.Now()
 		v, why := a.call(ctx, "session/prompt", prompt(sid, question), 0)
+		duration := time.Since(start)
+		if why == "" {
+			why = a.settle(ctx, w, 600*time.Millisecond)
+		} else {
+			a.watch = nil
+		}
 		a.probe = nil
-		r.fact(fmt.Sprintf("turn_ms%d", i), int(time.Since(start).Milliseconds())).fact(k+"chunks", probe.chunks).fact(k+"updates", probe.updates)
+		r.fact(fmt.Sprintf("turn_ms%d", i), int(duration.Milliseconds())).fact(k+"chunks", probe.chunks).fact(k+"updates", probe.updates)
 		if probe.used >= 0 {
 			r.fact(k+"context_used", probe.used)
 		}
@@ -154,6 +167,19 @@ func (a *client) verify(ctx context.Context, c Config, sid string, state modelSt
 		}
 		if a.tools > 0 {
 			return outcome(r, "FAIL", "UNEXPECTED_TOOL")
+		}
+		if r.Facts[k+"match"] == 0 {
+			if probe.text == "" {
+				r.fact(k+"no_text", 1)
+			} else {
+				r.fact(k+"hint_"+hint(probe.text), 1)
+			}
+			if probe.overflow {
+				r.fact(k+"overflow", 1)
+			}
+		}
+		if v["stopReason"] == "end_turn" {
+			r.fact(k+"end", 1)
 		}
 		if probe.changed {
 			return outcome(r, "FAIL", "MODEL_CHANGED")

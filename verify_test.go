@@ -7,12 +7,16 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 )
 
 func simulateVerify(mode string) {
 	d := json.NewDecoder(os.Stdin)
 	out := json.NewEncoder(os.Stdout)
 	model := "config/hidden"
+	if strings.HasPrefix(mode, "initial") {
+		model = "w3/hidden"
+	}
 	turn := 0
 	update := func(sid string, u Row) {
 		out.Encode(Row{"jsonrpc": "2.0", "method": "session/update", "params": Row{"sessionId": sid, "update": u}})
@@ -29,6 +33,22 @@ func simulateVerify(mode string) {
 		case "session/new":
 			r = Row{"sessionId": "secret-sid", "configOptions": options(model)}
 		case "session/set_config_option":
+			if mode == "rpc" {
+				out.Encode(Row{"jsonrpc": "2.0", "id": q["id"], "error": Row{"code": -32602, "message": "hidden"}})
+				continue
+			}
+			if mode == "late" || mode == "silent-set" || mode == "other-session" {
+				out.Encode(Row{"jsonrpc": "2.0", "id": q["id"], "result": Row{}})
+				time.Sleep(60 * time.Millisecond)
+				sid := "secret-sid"
+				if mode == "other-session" {
+					sid = "foreign"
+				}
+				if mode != "silent-set" {
+					update(sid, Row{"sessionUpdate": "config_option_update", "configOptions": options("w3/hidden")})
+				}
+				continue
+			}
 			if mode != "refused" {
 				model = str(as(q["params"])["value"])
 			}
@@ -41,6 +61,9 @@ func simulateVerify(mode string) {
 			if mode == "echo" {
 				answer = prompt
 			}
+			if mode == "initial-auth" {
+				answer = "请重新登录 hidden"
+			}
 			if mode == "wrong" {
 				answer = "private-error-raw"
 			}
@@ -52,7 +75,7 @@ func simulateVerify(mode string) {
 				update(sid, Row{"sessionUpdate": "agent_message_chunk", "content": Row{"type": "text", "text": part}})
 			}
 			update(sid, Row{"sessionUpdate": "usage_update", "used": 321})
-			if mode == "drift" {
+			if mode == "drift" || mode == "initial-auth" {
 				update(sid, Row{"sessionUpdate": "config_option_update", "configOptions": options("w3/changed")})
 			}
 			u := Row{"totalTokens": turn * 20, "inputTokens": turn * 15, "outputTokens": turn * 5}
@@ -104,6 +127,7 @@ func TestVerify(t *testing.T) {
 		t.Run(tc.id+tc.mode, func(t *testing.T) {
 			t.Setenv("TEST_VERIFY", tc.mode)
 			c := conf()
+			c.TimeoutSec = 20
 			c.AllowReal = true
 			c.RealConfigDir = t.TempDir()
 			c.CompanyModel = "w3/hidden"
@@ -128,7 +152,7 @@ func TestVerify(t *testing.T) {
 	}
 }
 func TestVerifyGate(t *testing.T) {
-	for _, id := range []string{"W3_ONLY", "W3_FIRST", "SWITCH_VERIFY"} {
+	for _, id := range []string{"W3_ONLY", "W3_FIRST", "SWITCH_VERIFY", "W3_CURRENT", "W3_SELECT", "W3_FROM_PRIVATE", "W3_REOPEN"} {
 		c := conf()
 		if run(context.Background(), c, id).Code != "REAL_DISABLED" {
 			t.Fatal(id)

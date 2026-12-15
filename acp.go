@@ -16,6 +16,7 @@ import (
 )
 
 type client struct {
+	watch     *modelWatch
 	probe     *replyProbe
 	probeSID  string
 	titleHits int
@@ -80,6 +81,7 @@ func (c *client) call(ctx context.Context, method string, p Row, after time.Dura
 			if v["method"] != nil {
 				if v["method"] == "session/update" {
 					c.capture(v)
+					c.track(v, "during")
 					if c.probe != nil {
 						c.probe.capture(as(v["params"]))
 					}
@@ -104,6 +106,7 @@ func (c *client) call(ctx context.Context, method string, p Row, after time.Dura
 				continue
 			}
 			if v["error"] != nil {
+				c.rpcReason(v["error"])
 				return nil, "RPC_ERROR"
 			}
 			r := as(v["result"])
@@ -198,7 +201,7 @@ func acp(ctx context.Context, c Config, id string) (out Result) {
 			return skip(id, "PROFILE_MISSING")
 		}
 	}
-	if real && id != "AUTH" && id != "W3_ONLY" && (!strings.HasPrefix(c.PrivateModel, "config/") || c.PrivateModel == "config/") {
+	if real && id != "AUTH" && id != "W3_ONLY" && (!diagnosis(id) || id == "W3_FROM_PRIVATE") && (!strings.HasPrefix(c.PrivateModel, "config/") || c.PrivateModel == "config/") {
 		return skip(id, "MODEL_REQUIRED")
 	}
 	if (verifyCase(id) || id == "SWITCH") && (!strings.HasPrefix(c.CompanyModel, "w3/") || c.CompanyModel == "w3/") {
@@ -320,6 +323,41 @@ func acp(ctx context.Context, c Config, id string) (out Result) {
 		model = state.id
 	}
 	if verifyCase(id) {
+		delete(r.Facts, "requests")
+		state, why := a.initial(ctx, sid, c, state, r)
+		if why != "" {
+			return outcome(r, "FAIL", why)
+		}
+		if diagnosis(id) {
+			if id == "W3_SELECT" || id == "W3_FROM_PRIVATE" {
+				if state.conflict || state.ambiguous {
+					return outcome(r, "CHECK", "MODEL_CONFLICT")
+				}
+				if id == "W3_FROM_PRIVATE" {
+					if state.id != c.PrivateModel {
+						state, why = a.selectTarget(ctx, sid, c.PrivateModel, "private_", state, r)
+						if why != "" {
+							return outcome(r, "CHECK", "PRIVATE_"+why)
+						}
+					}
+					r.fact("private_confirmed", 1)
+				}
+				_, why = a.selectTarget(ctx, sid, c.CompanyModel, "set_", state, r)
+				if why != "" {
+					return outcome(r, "CHECK", why)
+				}
+				return outcome(r, "PASS", "SELECTION_CONFIRMED")
+			}
+			if id == "W3_REOPEN" {
+				if state.id == c.CompanyModel {
+					return outcome(r, "PASS", "STARTED_ON_W3")
+				}
+				return outcome(r, "CHECK", "STARTED_ELSEWHERE")
+			}
+			if state.id != c.CompanyModel {
+				return outcome(r, "CHECK", "CURRENT_NOT_TARGET")
+			}
+		}
 		return a.verify(ctx, c, sid, state, r)
 	}
 	if splitCase(id) {

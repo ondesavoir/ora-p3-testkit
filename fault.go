@@ -63,6 +63,10 @@ func (a *client) observe(ctx context.Context, window time.Duration, sid string, 
 			}
 			if msg["method"] == "session/update" {
 				a.capture(msg)
+				a.track(msg, "late")
+				if a.probe != nil {
+					a.probe.capture(as(msg["params"]))
+				}
 				params := as(msg["params"])
 				if params["sessionId"] == sid {
 					r.Facts["late_updates"]++
@@ -71,7 +75,7 @@ func (a *client) observe(ctx context.Context, window time.Duration, sid string, 
 					case "tool_call":
 						return "UNEXPECTED_TOOL"
 					case "config_option_update":
-						if inspect(update, nil, nil).id != localID {
+						if a.watch == nil && inspect(update, nil, nil).id != localID {
 							return "MODEL_CHANGED"
 						}
 					}

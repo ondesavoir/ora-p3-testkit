@@ -5,9 +5,9 @@
 
 .waterfall{display:grid;grid-template-columns:92px minmax(60px,1fr) 130px;gap:7px 10px;align-items:center;font:12px/1.6 Consolas,monospace;margin:10px 0}.track{height:12px;background:#edf1f5;border-radius:4px;position:relative}.span{display:block;position:absolute;min-width:3px;height:100%;border-radius:4px;background:#187c71}.span.warn{background:#bc6212}.span.resume{background:#406dc4}.axis{font-size:12px;display:flex;justify-content:space-between;color:#52636a}#timeline[hidden]{display:none}
 </style>
-<header><div><strong>Ora / P3 联调台</strong><div class="grow"></div><span>● 本机运行　·　v1.0.3</span></div></header>
+<header><div><strong>Ora / P3 联调台</strong><div class="grow"></div><span>● 本机运行　·　v1.0.4</span></div></header>
 <main><h1>联调检查</h1><p class="muted">先运行本地自测。测试命令和报告不会自动上传。关闭终端可停止控制台。</p>
-<div class="bar"><select id="mode"><option>工具自测</option><option>轻量诊断</option><option>故障注入</option><option>真机与用量</option><option>完整链路</option><option>Desktop 人工验收</option><option>辅助计费与取消残留</option></select>
+<div class="bar"><select id="mode"><option>工具自测</option><option>轻量诊断</option><option>故障注入</option><option>真机与用量</option><option>完整链路</option><option>Desktop 人工验收</option><option>辅助计费与取消残留</option><option>辅助请求归因</option><option>十轮残留上限</option><option>最终回收</option></select>
 <button class="primary" id="all">运行本组</button><button id="retry">重跑本组失败项</button><button id="stop" disabled>取消</button><span class="grow"></span><span id="counts"></span></div>
 <div class="layout"><section><div class="card"><h2 id="name"></h2><p id="intro"></p><div id="rows"></div></div>
 <div id="timeline" class="card" hidden><h2 id="traceTitle">请求时间线</h2><p class="muted" id="traceNote"></p><div class="waterfall" id="bars"></div><div id="traceFoot" class="muted"></div></div>
@@ -29,11 +29,15 @@ const groups=[
  ['需要本地配置并单独确认。固定测试提示可能产生费用。',['AUTH','登录后建立会话','不等于续期成功'],['LIVE','真实私有模型多轮'],['SWITCH','私有 → 公司 → 私有'],['USAGE','直接读取模型用量字段','额外发送一条流式请求']],
  ['连接已部署的测试网关。启动、停止和模拟对账仅单独运行。',['START','启动 WSL 测试栈'],['GATE','网关路由策略'],['SLA','管理口健康与熔断状态'],['CHAT','经入口发送流式请求'],['ROUNDTRIP','隔离库模拟对账','仅单独运行，写入虚构样本并复核判重'],['LEDGER','PostgreSQL 用量对照'],['STOP','停止 WSL 测试栈']],
  ['以下为人工检查。打开真实 Desktop 执行后选择结果，工具不会操作你的工作区。',['D01','加载插件并新建测试会话','确认仅有托管模型'],['D02','修改测试项目设置后复测','不得改变托管模型或反代地址'],['D03','检查命令与模型锁定','受控命令不可用且不被转发'],['D04','登录续期后重启会话','确认凭据更新，原用户目录未回写'],['D05','模拟故障与恢复','记录取消、重放和工具副作用'],['D06','双源对账','私有只计网关，公司只计插件，扣除拨测']],
- ['只用本机模拟服务。两组用量对照后，在两个会话分别反复取消首输出挂起和流停顿。默认各观察 60 秒，整组约 3–5 分钟。',['BILL7','用量对照 A','无工具定义 7 · 有工具定义 17'],['BILL13','用量对照 B','无工具定义 13 · 有工具定义 17'],['TAIL_HANG','连续取消 · 首输出挂起'],['TAIL_IDLE','连续取消 · 流中停顿']]
+ ['只用本机模拟服务。两组用量对照后，在两个会话分别反复取消首输出挂起和流停顿。默认各观察 60 秒，整组约 3–5 分钟。',['BILL7','用量对照 A','无工具定义 7 · 有工具定义 17'],['BILL13','用量对照 B','无工具定义 13 · 有工具定义 17'],['TAIL_HANG','连续取消 · 首输出挂起'],['TAIL_IDLE','连续取消 · 流中停顿']],
+ ['三组各三轮，对照固定标题标记与主回复。约 1–2 分钟。',['SPLIT_OK','全部正常'],['SPLIT_AUX','只挂起无工具请求'],['SPLIT_MAIN','只挂起带工具请求']],
+ ['同一会话连续取消十轮，随后验证恢复。两项约 3 分钟。',['SCALE_HANG','十轮 · 响应前'],['SCALE_IDLE','十轮 · 流中']],
+ ['每项取消一次，默认观察 300 秒，再检查会话关闭与进程退出。两项约 11 分钟。',['REAP_HANG','回收 · 响应前'],['REAP_IDLE','回收 · 流中']]
 ]
 let db={},selected='SELF',busy=false,abort,halt=false
 const guides=['先确认 SELF 通过。若 WSL_FAILED，检查终端中的 wsl --list --verbose，参阅 README 的独立启动方式。缺 CLI 时修改 config.json 的 cli；应用握手参数通过本地环境变量提供。','若模型未确认，请选择 L3 · 仅当前组。local_listed 表示候选包含测试模型，select 表示尝试过切换，requests=0 表示模拟端没有收到请求。计数递减仅提示可能重置。','EARLY_RESULT 为提前返回，EARLY_RPC_ERROR 为协议错误。active_end 表示观察结束仍在途的请求数。resume_ok=1 表示原会话已成功恢复。REFUSE 无法直接观测拒连次数。','AUTH 只观测建会话，切模仅在确认模型后发送。用量是否包含缓存与思考须结合内网协议确认。','若 WSL_FAILED，请在 Windows 终端从仓库目录运行 lab.cmd start、lab.cmd test、lab.cmd ledger、lab.cmd stop。START / STOP 使用本地配置指定的脚本。切换策略前后分别运行 GATE、SLA。','人工验收单独标记，不自动认定通过。可在本机对照服务日志，不要把日志原文粘贴到外部。']
 guides.push('比较两组 gap、aux_sum 和 acp_sum。无工具定义仅为辅助候选。r1_aux 等表示各轮观察时仍在途的无工具定义请求数，at60_aux 表示最后一次取消确认后 60 秒的结果。CHECK 表示存在待解释的差异。')
+guides.push('title_hits 为 ACP 标题匹配次数，aux_calls 为无工具请求次数。未命中不能排除标题生成。','比较 r1_open 至 r10_open、peak 和 resume_ok。十轮只能给出观测范围。','对照自然等待、会话关闭和进程退出后的在途数。close_supported=0 表示跳过会话关闭。')
 const ids=()=>groups[$('mode').selectedIndex].slice(1)
 function facts(r){return Object.entries(r.Facts||{}).map(([k,v])=>k+'='+v).join(' ')}
 function traceLine(e,i){
@@ -57,13 +61,15 @@ function chart(){
  track.append(bar);label.textContent=e.StartMS+'–'+(e.EndMS<0?'在途':e.EndMS)+' · '+(e.HTTP||'无响应')
  $('bars').append(name,track,label)
  }
+ if(r.ID.startsWith('REAP'))$('traceNote').textContent='自然等待后 '+(f.natural_open??'—')+' · 关闭会话后 '+(f.closed_open??'—')+' · 进程退出后 '+(f.post_exit_open??'—')+' · 强制终止 '+(f.forced??'—')
+ if(r.ID.startsWith('SPLIT'))$('traceNote').textContent='无工具请求 '+(f.aux_calls??'—')+' · 带工具请求 '+(f.main_calls??'—')+' · 标题匹配 '+(f.title_hits??'—')
  if(r.ID.startsWith('BILL'))$('traceNote').textContent='HTTP 合计 '+f.http_sum+' · 无工具定义 '+f.aux_sum+' · 有工具定义 '+f.main_sum+' · ACP '+(f.acp_sum??'待确认')+' · 差额 '+(f.gap??'待确认')
- if(r.ID.startsWith('TAIL'))$('traceNote').textContent='各轮观察时尚未结束的请求数 '+Object.entries(f).filter(([k])=>/^r[0-9]+_open$/.test(k)).sort((a,b)=>parseInt(a[0].slice(1))-parseInt(b[0].slice(1))).map(x=>x[1]).join(' → ')+' · 最后观察 '+(f.watch_ms??0)+' ms · 恢复 '+(f.resume_ok?'成功':'未确认')
+ if(/^(TAIL|SCALE)/.test(r.ID))$('traceNote').textContent='各轮观察时尚未结束的请求数 '+Object.entries(f).filter(([k])=>/^r[0-9]+_open$/.test(k)).sort((a,b)=>parseInt(a[0].slice(1))-parseInt(b[0].slice(1))).map(x=>x[1]).join(' → ')+' · 最后观察 '+(f.watch_ms??0)+' ms · 恢复 '+(f.resume_ok?'成功':'未确认')
  $('traceFoot').textContent='sample 命中固定测试提示，resume 命中恢复提示，other 未命中，unknown 结构未知。'+(f.trace_omitted?'另有 '+f.trace_omitted+' 条未展开。':'')
 }
 function preview(){
  let n=$('level').selectedIndex,data=n===1?[db[selected]].filter(Boolean):n===3?ids().map(x=>db[x[0]]).filter(Boolean):Object.values(db)
- let list=['ORA-P3/1.0.3 '+['SUMMARY','CASE','DETAIL','GROUP'][n]]
+ let list=['ORA-P3/1.0.4 '+['SUMMARY','CASE','DETAIL','GROUP'][n]]
  for(const r of data){list.push(r.ID+' '+r.Status+' '+r.Code+(n?' '+r.MS+'ms '+facts(r):''));if(n&&r.Trace)list.push(...r.Trace.map(traceLine))}
  list.push('END '+data.length)
  $('report').textContent=list.join('\n');$('review').checked=false;$('copy').disabled=true;$('msg').textContent=''

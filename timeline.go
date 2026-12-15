@@ -155,13 +155,21 @@ func (t *timeline) classify(e *RequestEvent, q Row, id string) string {
 			e.Stream = 1
 		}
 	}
-	if billing(id) || residual(id) {
+	if billing(id) || residual(id) || splitCase(id) {
 		e.Hints = instructionHints(messages)
 	}
 	switch id {
-	case "TAIL_HANG":
+	case "SPLIT_AUX":
+		if e.Tools == 0 {
+			id = "HANG"
+		}
+	case "SPLIT_MAIN":
+		if e.Tools > 0 {
+			id = "HANG"
+		}
+	case "SCALE_HANG", "REAP_HANG", "TAIL_HANG":
 		id = "HANG"
-	case "TAIL_IDLE":
+	case "SCALE_IDLE", "REAP_IDLE", "TAIL_IDLE":
 		id = "IDLE"
 	}
 	if t.recovering && kind == "resume" && e.Turn >= 2 {

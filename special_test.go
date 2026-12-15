@@ -22,6 +22,7 @@ func simulatedPair(style string) {
 	out := json.NewEncoder(os.Stdout)
 	var cancels []context.CancelFunc
 	var pending any
+	var background []context.CancelFunc
 	cumulative, turn := 0, 0
 	request := func(ctx context.Context, main bool, prompt string) int {
 		payload := Row{"stream": main, "messages": []Row{{"role": "system", "content": "generate a title secret-mock"}, {"role": "user", "content": prompt}}}
@@ -39,6 +40,9 @@ func simulatedPair(style string) {
 		for scan.Scan() {
 			var v Row
 			json.Unmarshal([]byte(strings.TrimPrefix(scan.Text(), "data: ")), &v)
+			if choices, ok := v["choices"].([]any); ok && len(choices) > 0 && str(as(as(choices[0])["message"])["content"]) == titleProbe && style == "title" {
+				out.Encode(Row{"jsonrpc": "2.0", "method": "session/update", "params": Row{"sessionId": "test", "update": Row{"sessionUpdate": "session_info_update", "title": titleProbe}}})
+			}
 			if u := as(v["usage"]); u != nil {
 				return number(u, "total_tokens")
 			}
@@ -55,6 +59,13 @@ func simulatedPair(style string) {
 		switch q["method"] {
 		case "initialize":
 			r["protocolVersion"] = 1
+			if style == "tail-close" {
+				r["agentCapabilities"] = Row{"sessionCapabilities": Row{"close": Row{}}}
+			}
+		case "session/close":
+			for _, cancel := range background {
+				cancel()
+			}
 		case "session/new":
 			r = Row{"sessionId": "test", "configOptions": options(localID)}
 		case "session/prompt":
@@ -72,13 +83,16 @@ func simulatedPair(style string) {
 					} else if style == "tail-late" {
 						time.AfterFunc(4*time.Second, cancel)
 					} else {
+						background = append(background, cancel)
 						defer cancel()
 					}
 					go request(ctx, main, prompt)
 				}
 				continue
 			}
-			if turn == 1 && style != "no-aux" {
+			if style == "aux-only" {
+				go request(context.Background(), false, prompt)
+			} else if turn == 1 && style != "no-aux" {
 				aux := request(context.Background(), false, prompt)
 				if style == "all" {
 					cumulative += aux

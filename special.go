@@ -8,7 +8,7 @@ import (
 )
 
 func billing(id string) bool  { return id == "BILL7" || id == "BILL13" }
-func residual(id string) bool { return id == "TAIL_HANG" || id == "TAIL_IDLE" }
+func residual(id string) bool { return scale(id) || reap(id) || id == "TAIL_HANG" || id == "TAIL_IDLE" }
 
 // Hints are independent booleans, never copies of instructions. A tool-free
 // request is only a candidate for auxiliary work, not a proven billable class.
@@ -208,11 +208,31 @@ func (a *client) tail(ctx context.Context, m *mockServer, sid string, r Result, 
 		r.Facts[label+"_cancel_ms"] = t.cancelAt.Sub(t.start).Milliseconds()
 		ack := t.ackAt
 		t.mu.Unlock()
+		if scale(r.ID) || reap(r.ID) {
+			events, complete := t.eventsCopy()
+			if !complete {
+				return outcome(r, "CHECK", "TRACE_TRUNCATED")
+			}
+			x, y := 0, 0
+			for _, e := range events {
+				if e.Turn == i && e.Kind != "unknown" {
+					if e.Tools == 0 {
+						x++
+					} else {
+						y++
+					}
+				}
+			}
+			r.fact(label+"_aux_calls", x).fact(label+"_main_calls", y)
+			r.Facts["aux_calls"] += int64(x)
+			r.Facts["main_calls"] += int64(y)
+			r.fact("rounds_done", i)
+		}
 		if r.Facts[label+"_requests"] == 0 {
 			return outcome(r, "CHECK", "NO_LOCAL_REQUEST")
 		}
 		window := time.Duration(c.ObserveMS) * time.Millisecond
-		for _, offset := range []time.Duration{window, 10 * time.Second, 30 * time.Second, 60 * time.Second} {
+		for _, offset := range []time.Duration{window, 10 * time.Second, 30 * time.Second, 60 * time.Second, 120 * time.Second, 180 * time.Second, 240 * time.Second, 300 * time.Second} {
 			if offset != window && i != c.Rounds {
 				break
 			}
@@ -256,6 +276,9 @@ func (a *client) tail(ctx context.Context, m *mockServer, sid string, r Result, 
 		}
 		t.mu.Unlock()
 	}
+	if reap(r.ID) {
+		return outcome(r, "CHECK", "WATCH_DONE")
+	}
 	t.prepareRecovery(r)
 	t.beginTurn(c.Rounds + 1)
 	before := a.chunks
@@ -279,6 +302,9 @@ func (a *client) tail(ctx context.Context, m *mockServer, sid string, r Result, 
 	r.fact("resume_ok", 1)
 	if _, complete := t.eventsCopy(); !complete {
 		return outcome(r, "CHECK", "TRACE_TRUNCATED")
+	}
+	if scale(r.ID) && r.Facts["aux_calls"] == 0 {
+		return outcome(r, "CHECK", "NO_AUX_REQUEST")
 	}
 	if stacked {
 		return outcome(r, "CHECK", "CROSS_ROUND_RESIDUAL")

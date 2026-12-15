@@ -62,6 +62,7 @@ func (a *client) observe(ctx context.Context, window time.Duration, sid string, 
 				return "CLI_EXIT_AFTER_ACK"
 			}
 			if msg["method"] == "session/update" {
+				a.capture(msg)
 				params := as(msg["params"])
 				if params["sessionId"] == sid {
 					r.Facts["late_updates"]++

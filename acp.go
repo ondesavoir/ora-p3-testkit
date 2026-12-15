@@ -16,6 +16,8 @@ import (
 )
 
 type client struct {
+	probeSID  string
+	titleHits int
 	trace     *timeline
 	update    Row
 	updateSID string
@@ -253,7 +255,14 @@ func acp(ctx context.Context, c Config, id string) (out Result) {
 	if cmd.Start() != nil {
 		return fail(id, "SPAWN")
 	}
-	defer func() { in.Close(); stopProcess(cmd); cmd.Wait() }()
+	waited := false
+	defer func() {
+		if !waited {
+			in.Close()
+			stopProcess(cmd)
+			cmd.Wait()
+		}
+	}()
 	a := client{trace: &mock.trace, in: in, messages: make(chan Row, 128)}
 	if !real {
 		defer func() { mock.trace.snapshot(&out) }()
@@ -305,6 +314,17 @@ func acp(ctx context.Context, c Config, id string) (out Result) {
 			return r
 		}
 		model = state.id
+	}
+	if splitCase(id) {
+		return a.split(ctx, mock, sid, r, c)
+	}
+	if reap(id) {
+		r = a.tail(ctx, mock, sid, r, c)
+		if r.Code != "WATCH_DONE" {
+			return r
+		}
+		caps := as(as(init["agentCapabilities"])["sessionCapabilities"])
+		return a.collect(ctx, sid, r, caps["close"] != nil && caps["close"] != false, in, cmd, &waited)
 	}
 	if billing(id) {
 		return a.bill(ctx, mock, sid, r, c)

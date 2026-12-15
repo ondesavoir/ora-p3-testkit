@@ -22,7 +22,7 @@ import (
 	"time"
 )
 
-const version = "1.0.3"
+const version = "1.0.4"
 
 //go:embed index.html
 var page string
@@ -33,7 +33,7 @@ var defaults []byte
 type Config struct {
 	CLI, Desktop                                                 string
 	CLIArgs                                                      []string
-	TailSec, ObserveMS, TimeoutSec, CancelSec, Rounds            int
+	ReapSec, TailSec, ObserveMS, TimeoutSec, CancelSec, Rounds   int
 	AllowReal                                                    bool
 	RealConfigDir, PrivateModel, CompanyModel                    string
 	Gateway, Management, WSLDistro, WSLStart, WSLLedger, WSLStop string
@@ -63,6 +63,9 @@ func load() (c Config) {
 		if e != nil || d.Decode(&c) != nil || d.Decode(new(any)) != io.EOF {
 			log.Fatal("Invalid config.json. Compare with config.example.json.")
 		}
+	}
+	if c.ReapSec != 180 && c.ReapSec != 300 {
+		log.Fatal("reapSec must be 180 or 300")
 	}
 	if c.TailSec != 30 && c.TailSec != 60 {
 		log.Fatal("tailSec must be 30 or 60")
@@ -117,7 +120,7 @@ func main() {
 	s.Serve(l)
 }
 
-const cases = "BILL7 BILL13 TAIL_HANG TAIL_IDLE SELF ENV CLI DESKTOP WSL INIT MOCK MULTI PROJECT USERONLY BADKEY FORBID ERROR HANG IDLE REFUSE LIVE SWITCH USAGE AUTH GATE SLA CHAT LEDGER ROUNDTRIP START STOP"
+const cases = "SCALE_HANG SCALE_IDLE REAP_HANG REAP_IDLE SPLIT_OK SPLIT_AUX SPLIT_MAIN BILL7 BILL13 TAIL_HANG TAIL_IDLE SELF ENV CLI DESKTOP WSL INIT MOCK MULTI PROJECT USERONLY BADKEY FORBID ERROR HANG IDLE REFUSE LIVE SWITCH USAGE AUTH GATE SLA CHAT LEDGER ROUNDTRIP START STOP"
 
 func api(c Config, base, key string) http.Handler {
 	var mu sync.Mutex
@@ -165,6 +168,18 @@ func run(parent context.Context, c Config, id string) (out Result) {
 		out.MS = time.Since(t).Milliseconds()
 	}()
 	budget := time.Duration(c.TimeoutSec) * time.Second
+	if scale(id) {
+		c.Rounds = 10
+		c.TailSec = 0
+	}
+	if reap(id) {
+		c.Rounds = 1
+		c.TailSec = c.ReapSec
+		budget += 15 * time.Second
+	}
+	if splitCase(id) {
+		budget += 3*time.Duration(c.CancelSec)*time.Second + 6*time.Second
+	}
 	if residual(id) {
 		budget += time.Duration(c.TailSec+c.Rounds*c.CancelSec)*time.Second + time.Duration(c.Rounds-1)*time.Duration(c.ObserveMS)*time.Millisecond
 	}

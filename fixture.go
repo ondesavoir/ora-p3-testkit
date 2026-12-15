@@ -39,6 +39,10 @@ func newMock(id string) *mockServer {
 		var request Row
 		json.NewDecoder(io.LimitReader(r.Body, 4<<20)).Decode(&request)
 		mode := m.trace.classify(event, request, id)
+		answer := "OK"
+		if splitCase(id) && event.Tools == 0 {
+			answer = titleProbe
+		}
 		stream := request["stream"] == true
 		request = nil
 		switch mode {
@@ -62,7 +66,7 @@ func newMock(id string) *mockServer {
 			return
 		}
 		total, output := 17, 5
-		if billing(id) && event.Tools == 0 {
+		if (billing(id) || splitCase(id)) && event.Tools == 0 {
 			total, output = 7, 2
 			if id == "BILL13" {
 				total, output = 13, 4
@@ -70,13 +74,13 @@ func newMock(id string) *mockServer {
 		}
 		if !stream && mode != "IDLE" {
 			w.Header().Set("Content-Type", "application/json")
-			if _, err := fmt.Fprintf(w, `{"id":"p3","object":"chat.completion","model":"p3-local","choices":[{"index":0,"message":{"role":"assistant","content":"OK"},"finish_reason":"stop"}],"usage":{"prompt_tokens":%d,"completion_tokens":%d,"total_tokens":%d}}`, total-output, output, total); err == nil && billing(id) {
+			if _, err := fmt.Fprintf(w, `{"id":"p3","object":"chat.completion","model":"p3-local","choices":[{"index":0,"message":{"role":"assistant","content":"%s"},"finish_reason":"stop"}],"usage":{"prompt_tokens":%d,"completion_tokens":%d,"total_tokens":%d}}`, answer, total-output, output, total); err == nil && (billing(id) || splitCase(id)) {
 				m.trace.sent(event, total)
 			}
 			return
 		}
 		w.Header().Set("Content-Type", "text/event-stream")
-		fmt.Fprint(w, `data: {"id":"p3","object":"chat.completion.chunk","model":"p3-local","choices":[{"index":0,"delta":{"role":"assistant","content":"OK"},"finish_reason":null}]}`+"\n\n")
+		fmt.Fprintf(w, `data: {"id":"p3","object":"chat.completion.chunk","model":"p3-local","choices":[{"index":0,"delta":{"role":"assistant","content":"%s"},"finish_reason":null}]}`+"\n\n", answer)
 		w.(http.Flusher).Flush()
 		if mode == "IDLE" {
 			select {
@@ -85,7 +89,7 @@ func newMock(id string) *mockServer {
 			}
 			return
 		}
-		if _, err := fmt.Fprintf(w, `data: {"id":"p3","object":"chat.completion.chunk","model":"p3-local","choices":[{"index":0,"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":%d,"completion_tokens":%d,"total_tokens":%d}}`+"\n\ndata: [DONE]\n\n", total-output, output, total); err == nil && billing(id) {
+		if _, err := fmt.Fprintf(w, `data: {"id":"p3","object":"chat.completion.chunk","model":"p3-local","choices":[{"index":0,"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":%d,"completion_tokens":%d,"total_tokens":%d}}`+"\n\ndata: [DONE]\n\n", total-output, output, total); err == nil && (billing(id) || splitCase(id)) {
 			m.trace.sent(event, total)
 		}
 	}))

@@ -126,6 +126,9 @@ func inspect(r Row, prior map[string]bool, facts map[string]int64) modelState {
 func (c *client) capture(v Row) {
 	p := as(v["params"])
 	u := as(p["update"])
+	if c.probeSID != "" && p["sessionId"] == c.probeSID && u["sessionUpdate"] == "session_info_update" && str(u["title"]) == titleProbe {
+		c.titleHits++
+	}
 	if u["sessionUpdate"] == "config_option_update" && str(p["sessionId"]) != "" {
 		c.update = u
 		c.updateSID = str(p["sessionId"])

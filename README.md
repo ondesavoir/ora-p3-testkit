@@ -2,6 +2,10 @@
 
 在 Windows 上观察真实 CodeAgent ACP，在 WSL 里验证部门网关与 PostgreSQL。控制台内嵌在程序中，无需安装浏览器扩展或使用外部 Agent。向外反馈时只复制经批准的诊断文本。仓库未包含任何公司模型凭据、公司程序或网关源码。
 
+## v1.0.10 独立网关与托管插件
+
+先阅读 [WSL 实验步骤](wsl/README.md)。依次运行 `.\lab.cmd setup`、`.\lab.cmd verify`、`.\lab.cmd managed`。这三步不使用 config.json，不启动 Desktop 或真实 CLI。模拟身份和上游仅用于隔离测试。
+
 ## 首次启动
 
 在获准使用此工具的 Windows x64 电脑上打开 PowerShell。

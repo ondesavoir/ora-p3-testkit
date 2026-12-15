@@ -1,12 +1,41 @@
 @echo off
 setlocal
 cd /d "%~dp0"
+if /I "%~1"=="managed" goto managed
+if /I "%~1"=="setup" goto setup
+if /I "%~1"=="verify" goto verify
 if /I "%~1"=="start" goto start
 if /I "%~1"=="test" goto test
 if /I "%~1"=="stop" goto stop
 if /I "%~1"=="ledger" goto ledger
-echo Usage: lab.cmd start ^| test ^| ledger ^| stop
+echo Usage: lab.cmd setup ^| verify ^| managed ^| start ^| test ^| ledger ^| stop
 exit /b 2
+:managed
+echo ORA-P3/1.0.10 MANAGED
+wsl.exe --exec python3 wsl/stack.py fresh
+if errorlevel 1 goto starterror
+wsl.exe --exec python3 wsl/stack.py baseline
+if errorlevel 1 goto managederror
+ora-p3.exe --managed-lab
+if errorlevel 1 goto managederror
+wsl.exe --exec python3 wsl/stack.py reconcile
+if errorlevel 1 goto managederror
+call :stop
+if errorlevel 1 goto starterror
+echo END
+exit /b 0
+:managederror
+call :stop
+:starterror
+echo MANAGED FAIL
+echo END
+exit /b 1
+:setup
+wsl.exe --exec /bin/bash wsl/setup.sh
+exit /b %errorlevel%
+:verify
+wsl.exe --exec python3 wsl/verify.py
+exit /b %errorlevel%
 :start
 wsl.exe --exec /bin/bash wsl/start.sh
 if errorlevel 1 exit /b 1
@@ -25,3 +54,4 @@ exit /b %errorlevel%
 wsl.exe --exec /bin/bash wsl/stop.sh
 if errorlevel 1 exit /b 1
 echo STOP PASS
+exit /b 0

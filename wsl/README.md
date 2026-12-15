@@ -2,7 +2,34 @@
 
 此部分可选。轻量诊断、真实 CLI 和 Desktop 人工清单可独立使用。
 
-## 准备
+## v1.0.10 首次配置（Ubuntu WSL2）
+
+在 Windows PowerShell 中用 `wsl --list --verbose` 确认默认发行版是希望使用的 Ubuntu。命令行实验固定使用默认发行版。WSL 内使用普通用户和 Linux 主目录，保留本机 25430、25431、25433、25434 端口给实验。PostgreSQL 使用独立 Unix socket，不连接系统库。不要在其他人共用的环境中运行。
+
+在 Ubuntu 内按公司软件源规范安装依赖，例如：
+
+```bash
+sudo apt update
+sudo apt install -y python3 git openssl ca-certificates postgresql postgresql-client golang-go
+go version
+```
+
+需要 Python 3.10+ 和 Go 1.26.11 或以上。发行版自带的 Go 可能太旧，Go 1.21+ 可以通过获准的模块代理自动取得所需工具链。离线环境请提前装好匹配版本并准备模块缓存。Windows 侧使用已安装的 Deno 2 和已解密的测试包，把 .orax 放在本仓库根目录，保留原文件名。无需改公司配置、设置策略环境变量或启动 Desktop。
+
+在 Windows 仓库目录执行：
+
+```powershell
+.\lab.cmd setup
+.\lab.cmd verify
+.\lab.cmd managed
+```
+
+- setup 在 WSL 普通用户目录 `~/.local/share/ora-p3-lab` 下准备私有源码和网关。首次运行需要 WSL Git 有权读取私有库。仅构建固定提交 2ed9e7f，不会切换用户仓库分支。若已有私有仓库，在 WSL 的工具目录用 `bash wsl/setup.sh /path/to/dept-llm-gateway` 替代 setup。数据库、证书、日志、ext4 用量暂存目录留在 WSL，不加入 Git。已部署过旧实验的先 stop，setup 会替换实验网关程序。
+- verify 单独启动、检查策略和健康、发送三轮合成请求、每轮重传两条模拟上报，按增量核对 51 / 51 / 33，按来源选取后为 84，随后停止。已运行的实验会被拒绝，禁止同时运行多个测试。失败请先检查 WSL 默认用户、磁盘格式、版本、端口及本机 lab.log。
+- lab.cmd managed 对已解密的 0.7.2-p3.1 主程序校验 SHA256，启动独立实验和真实插件。使用临时 HOME、虚构凭据和内置模拟 ACP 子进程，验证配置隔离、两种手动切模被拒、代理流式转发及真实插件遥测。两路增量均为 17，选取 17。fixture_copy=1 表示当前包复制了虚构 Key。真实公司身份、真实 CLI、真实模型、故障切换和正式计费另验。BRIDGE 失败请检查 Windows 到 WSL 的 localhost 转发，不要把端口暴露给局域网。
+- 仅反馈两段从 ORA-P3 到 END 的汇总文本，不要复制 Git 登录信息、个人路径或原始日志。两次运行后网关自动停止，实验库保留。异常中断后可用 `.\lab.cmd stop`。
+
+## 手动准备已有网关（可选）
 
 Windows 端克隆本工具，默认 WSL 发行版使用 Ubuntu 普通用户。实验程序需要 Python 3.10+、OpenSSL、PostgreSQL（服务端工具及 psql 或 libpq），以及经批准获取的 Linux 部门网关二进制。示例在 PostgreSQL 17.11 上验证。按公司允许的方式准备依赖，无需外部 AI。无需启动系统 PostgreSQL 服务。
 

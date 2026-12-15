@@ -130,6 +130,15 @@ def serve():
     signal.signal(signal.SIGTERM,lambda *_:done.set())
     if not PROGRAM.is_file():
         raise RuntimeError("GATEWAY_BINARY_MISSING")
+    spool=ROOT/"spool"
+    spool.mkdir(mode=0o700,exist_ok=True)
+    if spool.is_symlink() or sp.check_output(["findmnt","-T",str(spool),"-no","FSTYPE"]).strip()!=b"ext4":
+        raise RuntimeError("EXT4_REQUIRED")
+    marker=spool/".gateway-usage-volume"
+    if not marker.exists():
+        if any(spool.iterdir()):
+            raise RuntimeError("SPOOL_MARKER_MISSING")
+        marker.touch(exist_ok=False)
     certificates()
     context=ssl.create_default_context(cafile="ca.pem")
     context.load_cert_chain("client.pem","client.key")
@@ -137,7 +146,7 @@ def serve():
     for server in servers:
         server.tls=context
         threading.Thread(target=server.serve_forever,daemon=True).start()
-    cfg=dict(LISTEN_ADDR=ADDR+":25433",MANAGEMENT_LISTEN_ADDR=ADDR+":25431",
+    cfg=dict(USAGE_SPOOL_DIR=str(spool),USAGE_SPOOL_SLOTS="128",LISTEN_ADDR=ADDR+":25433",MANAGEMENT_LISTEN_ADDR=ADDR+":25431",
              UPSTREAM_ORIGIN="http://"+ADDR+":25434",PUBLIC_ORIGIN="http://"+ADDR+":25430",
              PRIVATE_MODEL_ID="p3-local",FALLBACK_MODEL_ID="p3-company",PROBE_API_KEY="probe-fixture",
              DATABASE_URL=PGARGS+" sslmode=disable",TLS_CERT_FILE="server.pem",TLS_KEY_FILE="server.key",INGRESS_CLIENT_CA_FILE="ca.pem")
@@ -212,7 +221,7 @@ def roundtrip():
     for _ in range(30):
         delta=[a-b for a,b in zip(ledger(),before)]
         if delta[:3]==[17,17,11] and delta[4]==0:
-            return
+            return delta
         time.sleep(.1)
     raise RuntimeError("LEDGER_DELTA")
 
@@ -220,10 +229,14 @@ if __name__=="__main__":
     op=sys.argv[1]
     if op=="serve":
         serve()
-    elif op=="start":
+    elif op in ("start","fresh"):
+        if op=="fresh" and (running() or (PG/"postmaster.pid").exists()):
+            raise SystemExit("STOP_LAB_FIRST")
         if os.getuid()==0:
             raise SystemExit("Run as a normal WSL user")
         if running():
+            if op=="fresh":
+                raise SystemExit("STOP_LAB_FIRST")
             fetch("/v1/routing-policy")
             sys.exit(0)
         with LOG.open("ab") as f:
@@ -246,6 +259,23 @@ if __name__=="__main__":
                 time.sleep(.2)
             else:
                 raise SystemExit("Stop timeout")
+    elif op=="baseline":
+        if not running():
+            raise SystemExit("START FAIL")
+        Path("baseline.json").write_text(json.dumps([running(),ledger()]))
+    elif op=="reconcile":
+        pid,before=json.loads(Path("baseline.json").read_text())
+        if not pid or running()!=pid:
+            raise SystemExit("SESSION FAIL")
+        for _ in range(30):
+            g,p,c,_,m=[a-b for a,b in zip(ledger(),before)]
+            if g>=17 and p>=17:
+                break
+            time.sleep(.2)
+        print(f"DELTA gateway_private={g} plugin_private={p} plugin_company={c} missing={m}")
+        if [g,p,c,m]!=[17,17,0,0]:
+            raise SystemExit("LEDGER FAIL RECONCILE")
+        print("LEDGER PASS selected=17")
     elif op=="ledger":
         print(*ledger())
     elif op=="roundtrip":

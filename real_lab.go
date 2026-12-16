@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -15,6 +16,7 @@ import (
 	"regexp"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"time"
 )
 
@@ -129,16 +131,76 @@ func (l *realLab) relay(h *pluginHost, out io.Reader) {
 		}
 	}
 }
-func labPolicy() bool {
-	hc := http.Client{Transport: &http.Transport{}, Timeout: 4 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	res, e := hc.Get(labOrigin + "/v1/routing-policy")
-	if e != nil {
-		return false
+func policyAttempt(ctx context.Context, hc *http.Client, origin string) (string, bool) {
+	req, err := http.NewRequestWithContext(ctx, "GET", origin+"/v1/routing-policy", nil)
+	if err != nil {
+		return "URL", false
+	}
+	res, err := hc.Do(req)
+	if err != nil {
+		switch {
+		case errors.Is(err, os.ErrPermission):
+			return "ACCESS_DENIED", false
+		case errors.Is(err, syscall.ECONNREFUSED):
+			return "REFUSED", true
+		case errors.Is(err, syscall.ECONNRESET):
+			return "RESET", true
+		case os.IsTimeout(err):
+			return "TIMEOUT", true
+		case errors.Is(err, io.EOF):
+			return "EOF", true
+		}
+		return "TRANSPORT", true
 	}
 	defer res.Body.Close()
+	if res.StatusCode != 200 {
+		return fmt.Sprintf("HTTP_%d", res.StatusCode), res.StatusCode == 502 || res.StatusCode == 503 || res.StatusCode == 504
+	}
+	b, err := io.ReadAll(io.LimitReader(res.Body, 16385))
+	if err != nil {
+		return "READ", true
+	}
 	var p Row
-	return res.StatusCode == 200 && json.NewDecoder(io.LimitReader(res.Body, 16384)).Decode(&p) == nil && p["target"] == "private" && p["privateUpstreamUrl"] == labOrigin && p["privateModelId"] == "p3-local" && p["fallbackModelId"] == "p3-company" && p["allowLocalFallback"] == false
+	if len(b) > 16384 || json.Unmarshal(b, &p) != nil || p == nil {
+		return "JSON", false
+	}
+	for _, f := range []struct {
+		key, code string
+		want      any
+	}{
+		{"target", "TARGET", "private"}, {"privateUpstreamUrl", "ORIGIN", origin}, {"privateModelId", "PRIVATE_ID", "p3-local"}, {"fallbackModelId", "FALLBACK_ID", "p3-company"}, {"allowLocalFallback", "FALLBACK_FLAG", false}} {
+		v, ok := p[f.key]
+		if !ok {
+			return "MISSING_" + f.code, false
+		}
+		if v != f.want {
+			return "MISMATCH_" + f.code, false
+		}
+	}
+	return "OK", false
 }
+func waitPolicy(origin string, limit, interval time.Duration) bool {
+	hc := http.Client{Transport: &http.Transport{DisableKeepAlives: true}, Timeout: 3 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	ctx, cancel := context.WithTimeout(context.Background(), limit)
+	defer cancel()
+	start := time.Now()
+	for i := 1; ; i++ {
+		code, retry := policyAttempt(ctx, &hc, origin)
+		if code == "OK" {
+			fmt.Printf("WIN_POLICY PASS attempts=%d ms=%d\n", i, time.Since(start).Milliseconds())
+			return true
+		}
+		if !retry || time.Until(start.Add(limit)) <= interval {
+			fmt.Printf("WIN_POLICY FAIL %s attempts=%d ms=%d\n", code, i, time.Since(start).Milliseconds())
+			return false
+		}
+		if i == 1 {
+			fmt.Println("WIN_POLICY RETRY", code)
+		}
+		time.Sleep(interval)
+	}
+}
+func labPolicy() bool { return waitPolicy(labOrigin, 15*time.Second, 500*time.Millisecond) }
 func runRealLab(c Config, mode string) bool {
 	failAt := func(s string) bool { fmt.Println("CLI FAIL", s); return false }
 	if mode != "real" && mode != "project" && mode != "cancel" {

@@ -289,6 +289,16 @@ if __name__=="__main__":
                 time.sleep(.2)
             else:
                 raise SystemExit("Stop timeout")
+    elif op=="policy":
+        if not running():
+            raise SystemExit("WSL_POLICY FAIL NOT_RUNNING")
+        try:
+            p=json.loads(fetch("/v1/routing-policy"))
+            expected={"target":"private","privateUpstreamUrl":"http://127.0.0.1:25430","privateModelId":"p3-local","fallbackModelId":"p3-company","allowLocalFallback":False}
+            bad=[k for k,v in expected.items() if type(p.get(k)) is not type(v) or p[k]!=v]
+            print("WSL_POLICY CHECK "+",".join(bad) if bad else "WSL_POLICY PASS")
+        except Exception:
+            print("WSL_POLICY FAIL FETCH")
     elif op=="baseline":
         if not running():
             raise SystemExit("START FAIL")

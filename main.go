@@ -22,7 +22,7 @@ import (
 	"time"
 )
 
-const version = "1.0.11"
+const version = "1.0.12"
 
 //go:embed index.html
 var page string
@@ -91,6 +91,12 @@ func token() string {
 	return hex.EncodeToString(b)
 }
 func main() {
+	if len(os.Args) == 2 && os.Args[1] == "--lab-policy" {
+		if !labPolicy() {
+			os.Exit(1)
+		}
+		return
+	}
 	if len(os.Args) > 1 && os.Args[1] == "--managed-lab" {
 		pkg := "ora-space.codeagent-v0.7.2-p3.1.orax"
 		if len(os.Args) == 3 {

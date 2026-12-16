@@ -2,6 +2,10 @@
 
 在 Windows 上观察真实 CodeAgent ACP，在 WSL 里验证部门网关与 PostgreSQL。控制台内嵌在程序中，无需安装浏览器扩展或使用外部 Agent。向外反馈时只复制经批准的诊断文本。仓库未包含任何公司模型凭据、公司程序或网关源码。
 
+## v1.0.12 策略预检
+
+在 Windows 仓库目录运行 `.\lab.cmd policy`，自动启动实验、对照 WSL 与 Windows 侧策略并停止。无需 CLI、插件或 config.json。Windows 对连接失败和暂时不可用的网关最多等待 15 秒，拒绝跳转、错误策略及缺失字段。若 WSL_POLICY 和 WIN_POLICY 均通过，再运行 `.\lab.cmd real`。真实 CLI 启动前也执行相同的 Windows 检查。
+
 ## v1.0.11 真实 CLI 接本机模拟私有模型
 
 已完成 v1.0.10 的 setup 和 verify 时，无需重建网关。先退出旧联调台，在 Windows 仓库目录执行 `git pull --ff-only`。使用默认 WSL 发行版。保留原先的 config.json，确认 allowReal 为 true、cli 指向获准的 Windows CodeAgent、deno 指向 Deno 2。根目录优先使用已解密的 ora-space.codeagent-v0.7.2-p3.1.orax，否则读取 pluginPath。只支持此前验证的主程序哈希。

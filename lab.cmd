@@ -1,6 +1,9 @@
 @echo off
 setlocal
 cd /d "%~dp0"
+if /I "%~1"=="live" goto live
+if /I "%~1"=="live-check" goto livecheck
+if /I "%~1"=="desktop" goto desktop
 if /I "%~1"=="p3" goto p3
 if /I "%~1"=="policy" goto policy
 if /I "%~1"=="real-one" goto one
@@ -28,8 +31,28 @@ if /I "%~1"=="start" goto start
 if /I "%~1"=="test" goto test
 if /I "%~1"=="stop" goto stop
 if /I "%~1"=="ledger" goto ledger
-echo Usage: lab.cmd p3 ^| setup ^| verify ^| trace ^| fault-cli ^| fault ^| no-replay ^| refuse ^| managed ^| policy ^| real-one ^| usage ^| route ^| strict ^| replay ^| real ^| project ^| project-model ^| project-url ^| project-key ^| project-all ^| cancel ^| cancel3 ^| start ^| test ^| ledger ^| stop
+echo Usage: lab.cmd live-check ^| live ^| desktop ^| p3 ^| setup ^| verify ^| trace ^| fault-cli ^| fault ^| no-replay ^| refuse ^| managed ^| policy ^| real-one ^| usage ^| route ^| strict ^| replay ^| real ^| project ^| project-model ^| project-url ^| project-key ^| project-all ^| cancel ^| cancel3 ^| start ^| test ^| ledger ^| stop
 exit /b 2
+:livecheck
+wsl.exe --exec python3 -B wsl/live.py --self
+exit /b %errorlevel%
+:live
+wsl.exe --exec python3 -B wsl/live.py
+exit /b %errorlevel%
+:desktop
+echo ORA-P3/1.0.17 DESKTOP
+wsl.exe --exec python3 wsl/stack.py fresh
+if errorlevel 1 goto starterror
+wsl.exe --exec python3 wsl/stack.py baseline desktop
+if errorlevel 1 goto managederror
+ora-p3.exe --desktop-lab "%~2"
+set "rc=%errorlevel%"
+wsl.exe --exec python3 wsl/stack.py desktop
+if errorlevel 1 set "rc=1"
+call :stop
+if errorlevel 1 goto starterror
+echo END
+exit /b %rc%
 :p3
 set "failed=0"
 for %%G in (managed trace fault no-replay refuse real fault-cli cancel) do (
@@ -38,7 +61,7 @@ for %%G in (managed trace fault no-replay refuse real fault-cli cancel) do (
 )
 exit /b %failed%
 :policy
-echo ORA-P3/1.0.16 POLICY
+echo ORA-P3/1.0.17 POLICY
 wsl.exe --exec python3 wsl/stack.py fresh
 if errorlevel 1 goto starterror
 wsl.exe --exec python3 wsl/stack.py policy
@@ -95,7 +118,7 @@ goto labcli
 :cancel
 set "scenario=cancel"
 :labcli
-echo ORA-P3/1.0.16 CLI %scenario%
+echo ORA-P3/1.0.17 CLI %scenario%
 wsl.exe --exec python3 wsl/stack.py fresh
 if errorlevel 1 goto starterror
 wsl.exe --exec python3 wsl/stack.py baseline %scenario%
@@ -124,7 +147,7 @@ goto mocklab
 :managed
 set "P3_MOCK_CASE=managed"
 :mocklab
-echo ORA-P3/1.0.16 MOCK %P3_MOCK_CASE%
+echo ORA-P3/1.0.17 MOCK %P3_MOCK_CASE%
 wsl.exe --exec python3 wsl/stack.py fresh
 if errorlevel 1 goto starterror
 wsl.exe --exec python3 wsl/stack.py baseline %P3_MOCK_CASE%

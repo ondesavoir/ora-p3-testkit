@@ -64,6 +64,9 @@ def ledger(detail=False):
         , COUNT(*) FILTER (WHERE NOT is_probe AND usage_missing AND source='gateway')
         , COUNT(*) FILTER (WHERE NOT is_probe AND usage_missing AND source='plugin')
         FROM token_usage_ledger""")
+    return query_counts(sql,7 if detail else 5)
+
+def query_counts(sql,columns):
     if shutil.which("psql"):
         text=sp.check_output(["psql","-XAt","-F"," ",PGARGS,"-c",sql],timeout=5).decode()
         values=list(map(int,text.split()))
@@ -81,7 +84,7 @@ def ledger(detail=False):
         result=fn("PQexec",ptr,ptr,string)(db,sql.encode())
         if not result or fn("PQresultStatus",num,ptr)(result)!=2:
             raise RuntimeError("LEDGER_UNAVAILABLE")
-        values=[int(fn("PQgetvalue",string,ptr,num,num)(result,0,i)) for i in range(7 if detail else 5)]
+        values=[int(fn("PQgetvalue",string,ptr,num,num)(result,0,i)) for i in range(columns)]
         fn("PQclear",None,ptr)(result)
         fn("PQfinish",None,ptr)(db)
     return values
@@ -150,6 +153,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if self.server.server_port==25434:
             if self.path!="/v1/chat/completions":
                 return self.answer(404,b"{}")
+            experiment=getattr(self.server,"experiment",None)
+            if experiment is not None and experiment.handle(self,data):
+                return
             entry={"id":"p3","object":"chat.completion.chunk","model":"p3-local","choices":[{"index":0,"delta":{"content":"OK"},"finish_reason":None}]}
             end={**entry,"choices":[{"index":0,"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":12,"completion_tokens":5,"total_tokens":17}}
             payload="".join("data: "+json.dumps(i)+"\n\n" for i in [entry,end])+"data: [DONE]\n\n"
@@ -247,9 +253,17 @@ def certificates():
         call("openssl","req","-newkey","rsa:2048","-nodes","-subj","/CN="+name,"-keyout",name+".key","-out",name+".req")
         call("openssl","x509","-req","-in",name+".req","-CA","ca.pem","-CAkey","ca.key","-CAcreateserial","-days","2","-extfile","ext","-out",name+".pem")
 
-def serve():
-    lock=open("lock","a")
-    fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+class LabServer(http.server.ThreadingHTTPServer):
+    def handle_error(self, request, client_address):
+        # Avoid dumping host paths, raw payloads or network details to a report.
+        record("handler_error")
+
+def serve(experiment=None):
+    with open("lock","a") as lock:
+        fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        return serve_locked(experiment)
+
+def serve_locked(experiment):
     done=threading.Event()
     signal.signal(signal.SIGTERM,lambda *_:done.set())
     if not PROGRAM.is_file():
@@ -269,10 +283,12 @@ def serve():
     certificates()
     context=ssl.create_default_context(cafile="ca.pem")
     context.load_cert_chain("client.pem","client.key")
-    servers=[http.server.ThreadingHTTPServer((ADDR,p),Handler) for p in (25434,25430)]
+    servers=[LabServer((ADDR,p),Handler) for p in (25434,25430)]
     for server in servers:
         server.tls=context
         threading.Thread(target=server.serve_forever,daemon=True).start()
+    if experiment is not None:
+        servers[0].experiment=experiment
     cfg=dict(USAGE_SPOOL_DIR=str(spool),USAGE_SPOOL_SLOTS="128",LISTEN_ADDR=ADDR+":25433",MANAGEMENT_LISTEN_ADDR=ADDR+":25431",
              UPSTREAM_ORIGIN="http://"+ADDR+":25434",PUBLIC_ORIGIN="http://"+ADDR+":25430",
              PRIVATE_MODEL_ID="p3-local",FALLBACK_MODEL_ID="p3-company",PROBE_API_KEY="probe-fixture",
@@ -293,6 +309,13 @@ def serve():
         else:
             raise RuntimeError("GATEWAY_NOT_READY")
         Path("ready").write_text(str(os.getpid()))
+        if experiment is not None:
+            try:
+                return experiment.run()
+            finally:
+                for server in servers:
+                    server.shutdown()
+                    server.server_close()
         while not done.wait(.5) and gw.poll()==None:
             pass
     finally:
@@ -404,6 +427,22 @@ if __name__=="__main__":
             Path("scenario").write_text(sys.argv[2])
         if sys.argv[2:] in (["cancel"],["cancel3"],["trace"]):
             Path("delay").touch()
+    elif op=="desktop":
+        pid,before=json.loads(Path("baseline.json").read_text())
+        if not pid or running()!=pid:
+            raise SystemExit("SESSION FAIL")
+        time.sleep(2)
+        g,p,c,_,m,gm,pm=[a-b for a,b in zip(ledger(detail=True),before)]
+        t=traffic()
+        events=Path("requests.log").read_text().splitlines()
+        print(f"DESKTOP_HTTP tools={t['tools']} plain={t['plain']} managed_key={t['managed_key']} other_key={t['other_key']} project_key={t['project_key']} pending={t['pending']}")
+        print(f"DESKTOP_LEDGER gateway={g} private={p} company={c} gateway_missing={gm} plugin_missing={pm} posts={events.count('usage')}")
+        if not t["tools"] or not g or not p or c or t["managed_key"]!=t["tools"]+t["plain"]:
+            raise SystemExit("DESKTOP CHECK ROUTE_OR_USAGE")
+        if m or t["pending"] or g!=17*(t["tools"]+t["plain"]) or p!=17*t["tools"]:
+            print("DESKTOP CHECK COMPARE_REQUESTS")
+        else:
+            print("DESKTOP PASS MOCK_ROUTE")
     elif op=="mockcheck":
         pid,before=json.loads(Path("baseline.json").read_text())
         if not pid or running()!=pid or Path("scenario").read_text()!=sys.argv[2]:

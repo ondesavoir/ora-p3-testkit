@@ -5,7 +5,7 @@
 
 .waterfall{display:grid;grid-template-columns:92px minmax(60px,1fr) 130px;gap:7px 10px;align-items:center;font:12px/1.6 Consolas,monospace;margin:10px 0}.track{height:12px;background:#edf1f5;border-radius:4px;position:relative}.span{display:block;position:absolute;min-width:3px;height:100%;border-radius:4px;background:#187c71}.span.warn{background:#bc6212}.span.resume{background:#406dc4}.axis{font-size:12px;display:flex;justify-content:space-between;color:#52636a}#timeline[hidden]{display:none}
 </style>
-<header><div><strong>Ora / P3 联调台</strong><div class="grow"></div><span>● 本机运行　·　v1.0.16</span></div></header>
+<header><div><strong>Ora / P3 联调台</strong><div class="grow"></div><span>● 本机运行　·　v1.0.17</span></div></header>
 <main><h1>联调检查</h1><p class="muted">先运行本地自测。测试命令和报告不会自动上传。关闭终端可停止控制台。</p>
 <div class="bar"><select id="mode"><option>工具自测</option><option>轻量诊断</option><option>故障注入</option><option>真机与用量</option><option>完整链路</option><option>Desktop 人工验收</option><option>辅助计费与取消残留</option><option>辅助请求归因</option><option>十轮残留上限</option><option>最终回收</option><option>W3 回复与用量</option><option>W3 切换诊断</option><option>官方插件与应用握手</option><option>Desktop 环境对照</option></select>
 <button class="primary" id="all">运行本组</button><button id="retry">重跑本组失败项</button><button id="stop" disabled>取消</button><span class="grow"></span><span id="counts"></span></div>
@@ -100,7 +100,7 @@ function chart(){
 }
 function preview(){
  let n=$('level').selectedIndex,data=n===1?[db[selected]].filter(Boolean):n===3?ids().map(x=>db[x[0]]).filter(Boolean):Object.values(db)
- let list=['ORA-P3/1.0.16 '+['SUMMARY','CASE','DETAIL','GROUP'][n]]
+ let list=['ORA-P3/1.0.17 '+['SUMMARY','CASE','DETAIL','GROUP'][n]]
  for(const r of data){list.push(r.ID+' '+r.Status+' '+r.Code+(n?' '+r.MS+'ms '+facts(r):''));if(n&&r.Trace)list.push(...r.Trace.map(traceLine))}
  list.push('END '+data.length)
  $('report').textContent=list.join('\n');$('review').checked=false;$('copy').disabled=true;$('msg').textContent=''

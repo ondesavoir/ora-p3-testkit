@@ -22,7 +22,7 @@ import (
 	"time"
 )
 
-const version = "1.0.16"
+const version = "1.0.17"
 
 //go:embed index.html
 var page string
@@ -91,6 +91,12 @@ func token() string {
 	return hex.EncodeToString(b)
 }
 func main() {
+	if len(os.Args) == 3 && os.Args[1] == "--desktop-lab" {
+		if !desktopLab(os.Args[2]) {
+			os.Exit(1)
+		}
+		return
+	}
 	if len(os.Args) == 2 && os.Args[1] == "--lab-policy" {
 		if !labPolicy() {
 			os.Exit(1)

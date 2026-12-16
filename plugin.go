@@ -321,6 +321,9 @@ func (h *pluginHost) serve(from io.Reader, messages chan Row) string {
 				return "STOPPED"
 			}
 		case started && method == "" && v["id"] == float64(2):
+			if lab := h.config.lab; lab != nil {
+				lab.stopAck.Store(v["error"] == nil)
+			}
 			select {
 			case <-h.stopped:
 				return "PLUGIN_DUPLICATE_STOP"

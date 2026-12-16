@@ -13,7 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
+
 	"strings"
 	"sync/atomic"
 	"syscall"
@@ -25,6 +25,9 @@ const labModel = "config/private-managed"
 const labAlias = "dept/managed-auto"
 
 type realLab struct {
+	initial                    [32]byte
+	turn                       atomic.Int32
+	stopAck                    atomic.Bool
 	root, managed, proxy       string
 	selected, project, blocked atomic.Bool
 }
@@ -54,17 +57,8 @@ func (l *realLab) guard(env Row) bool {
 	if filepath.Clean(str(env["CODEAGENT3_CONFIG_DIR"])) != l.managed {
 		return false
 	}
-	b, e := os.ReadFile(filepath.Join(l.managed, "settings.json"))
-	var s Row
-	if e != nil || json.Unmarshal(b, &s) != nil {
-		return false
-	}
-	ent := as(s["enterprise"])
-	url := str(ent["apiBaseUrl"])
-	if l.proxy == "" {
-		l.proxy = url
-	}
-	return l.proxy == url && str(ent["apiKey"]) == "fixture-only" && regexp.MustCompile("^http://127[.]0[.]0[.]1:[0-9]+/v1/?$").MatchString(str(ent["apiBaseUrl"])) && s["provider"] == "config"
+	code, _ := l.settings(true)
+	return code == "OK"
 }
 func privateID(s string) bool { return s == labModel || s == "private-managed" }
 func (l *realLab) observe(v Row) {
@@ -73,8 +67,9 @@ func (l *realLab) observe(v Row) {
 		r = as(as(v["params"])["update"])
 	}
 	seen, valid := false, true
-	check := func(id string) {
+	check := func(src, id string) {
 		if id != "" {
+			fmt.Printf("MODEL turn=%d source=%s value=%s\n", l.turn.Load(), src, labClass(id))
 			seen = true
 			valid = valid && privateID(id)
 			if strings.Contains(id, "p3-project") {
@@ -82,12 +77,12 @@ func (l *realLab) observe(v Row) {
 			}
 		}
 	}
-	check(str(as(r["models"])["currentModelId"]))
+	check("models", str(as(r["models"])["currentModelId"]))
 	options, _ := r["configOptions"].([]any)
 	for _, o := range options {
 		m := as(o)
 		if m["id"] == "model" || m["category"] == "model" {
-			check(str(m["currentValue"]))
+			check("option", str(m["currentValue"]))
 		}
 	}
 	if seen {
@@ -97,24 +92,31 @@ func (l *realLab) observe(v Row) {
 func (l *realLab) permit(b []byte) bool {
 	var q Row
 	if json.Unmarshal(b, &q) != nil {
-		return false
+		return l.deny("FRAME_JSON")
 	}
 	p := as(q["params"])
-	allowed := true
 	switch q["method"] {
 	case "session/set_model":
-		allowed = privateID(str(p["modelId"]))
+		id := str(p["modelId"])
+		if !privateID(id) {
+			return l.deny("SET_MODEL_" + labClass(id))
+		}
 	case "session/set_config_option":
 		if p["configId"] == "model" || p["optionId"] == "model" {
-			allowed = privateID(str(p["value"]))
+			id := str(p["value"])
+			if !privateID(id) {
+				return l.deny("SET_OPTION_" + labClass(id))
+			}
 		}
 	case "session/prompt":
-		allowed = l.selected.Load() && l.guard(Row{"CODEAGENT3_CONFIG_DIR": l.managed})
+		if !l.selected.Load() {
+			return l.deny("MODEL_NOT_CONFIRMED")
+		}
+		if code, _ := l.settings(false); code != "OK" {
+			return l.deny(code)
+		}
 	}
-	if !allowed {
-		l.blocked.Store(true)
-	}
-	return allowed
+	return true
 }
 func (l *realLab) relay(h *pluginHost, out io.Reader) {
 	defer h.send(Row{"method": childPrefix + "exit", "params": Row{"processId": "1", "code": nil, "signal": nil}})
@@ -203,7 +205,7 @@ func waitPolicy(origin string, limit, interval time.Duration) bool {
 func labPolicy() bool { return waitPolicy(labOrigin, 15*time.Second, 500*time.Millisecond) }
 func runRealLab(c Config, mode string) bool {
 	failAt := func(s string) bool { fmt.Println("CLI FAIL", s); return false }
-	if mode != "real" && mode != "project" && mode != "cancel" {
+	if mode != "route" && mode != "real-one" && mode != "usage" && mode != "real" && mode != "project" && mode != "cancel" {
 		return failAt("MODE")
 	}
 	if !c.AllowReal {
@@ -249,7 +251,19 @@ func runRealLab(c Config, mode string) bool {
 		return failAt(why)
 	}
 	defer func() {
+		select {
+		case <-h.done:
+			fmt.Println("HOST already_closed=1")
+		default:
+			if l.blocked.Load() {
+				l.snapshot("on_block")
+			} else {
+				l.snapshot("before_stop")
+			}
+		}
 		h.close()
+		fmt.Printf("HOST stop_ack=%t\n", l.stopAck.Load())
+		l.snapshot("after_stop")
 		fmt.Printf("TRACE project_seen=%t project_hits=%d blocked=%t tools=%d permissions=%d\n", l.project.Load(), project.calls.Load(), l.blocked.Load(), a.tools, a.permissionRequests)
 	}()
 	if r, w := a.call(ctx, "initialize", initializeParams(c, "ORA_PROFILE"), 0); w != "" || number(r, "protocolVersion") != 1 {
@@ -283,15 +297,18 @@ func runRealLab(c Config, mode string) bool {
 		}
 	}
 	fmt.Println("LOCK PASS rejected=2")
+	l.route("session")
 	n := 3
-	if mode == "project" {
+	if mode == "project" || mode == "usage" || mode == "real-one" {
 		n = 1
 	}
-	if mode == "cancel" {
+	if mode == "cancel" || mode == "route" {
 		n = 2
 	}
 	prev := 0
 	for i := 1; i <= n; i++ {
+		l.turn.Store(int32(i))
+		l.route("before")
 		a.probe = &replyProbe{sid: sid}
 		after := time.Duration(0)
 		if mode == "cancel" && i == 1 {
@@ -300,7 +317,9 @@ func runRealLab(c Config, mode string) bool {
 		start := time.Now()
 		reply, code := a.call(ctx, "session/prompt", Row{"sessionId": sid, "prompt": []Row{{"type": "text", "text": "Reply only OK"}}}, after)
 		t := number(as(reply["usage"]), "totalTokens", "total_tokens", "total")
-		fmt.Printf("TURN%d ms=%d chunks=%d acp=%d delta=%d\n", i, time.Since(start).Milliseconds(), a.probe.chunks, t, t-prev)
+		totalText, deltaText := labUsage(t, prev)
+		fmt.Printf("TURN%d ms=%d chunks=%d acp=%s delta=%s\n", i, time.Since(start).Milliseconds(), a.probe.chunks, totalText, deltaText)
+		l.route("after")
 		if code != "" {
 			if l.blocked.Load() {
 				return failAt("ROUTE_BLOCKED")
@@ -320,14 +339,23 @@ func runRealLab(c Config, mode string) bool {
 		if reply["stopReason"] != "end_turn" || a.probe.overflow || strings.TrimSpace(a.probe.text) != "OK" || !l.selected.Load() || project.calls.Load() != 0 || a.tools != 0 || a.permissionRequests != 0 {
 			return failAt("REPLY_OR_ROUTE")
 		}
-		if t-prev != 17 {
+		if deltaText != "17" {
 			fmt.Println("ACP CHECK DELTA")
 		}
-		if t >= 0 {
-			prev = t
+		prev = t
+		if i == 1 && (mode == "usage" || mode == "route") {
+			l.snapshot("turn1")
+			time.Sleep(2 * time.Second)
+			l.route("wait2")
+			l.snapshot("wait2")
+			time.Sleep(10 * time.Second)
+			l.route("wait12")
+			l.snapshot("wait12")
 		}
 	}
-	time.Sleep(2 * time.Second)
+	if mode != "real-one" && mode != "usage" {
+		time.Sleep(2 * time.Second)
+	}
 	if project.calls.Load() > 0 || l.blocked.Load() {
 		return failAt("ROUTE")
 	}

@@ -89,6 +89,18 @@ def record(name):
     with open("requests.log","a") as out:
         print(name, file=out)
 
+def snapshot():
+    pid,before=json.loads(Path("baseline.json").read_text())
+    if pid!=os.getpid():
+        raise ValueError("stale baseline")
+    g,p,c,_,m,_,_=[a-b for a,b in zip(ledger(detail=True),before)]
+    events=Path("requests.log").read_text().splitlines()
+    codes=[int(k.split()[1]) for k in events if k.startswith("status ")]
+    return dict(gateway=g,plugin=p,company=c,missing=m,posts=events.count("usage"),
+                http=codes[-1] if codes else 0,success=sum(200<=k<300 for k in codes),
+                accepted=sum(int(k.split()[1]) for k in events if k.startswith("accepted ")),
+                duplicate=sum(int(k.split()[1]) for k in events if k.startswith("duplicate ")))
+
 class Handler(http.server.BaseHTTPRequestHandler):
     def log_message(self,*args):
         pass
@@ -114,10 +126,18 @@ class Handler(http.server.BaseHTTPRequestHandler):
             end={**entry,"choices":[{"index":0,"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":12,"completion_tokens":5,"total_tokens":17}}
             payload="".join("data: "+json.dumps(i)+"\n\n" for i in [entry,end])+"data: [DONE]\n\n"
             return self.answer(200,payload.encode(),"text/event-stream")
+        if self.command=="GET" and self.path=="/__p3/summary":
+            try:
+                return self.answer(200,json.dumps(snapshot()).encode())
+            except Exception:
+                return self.answer(503,b"{}")
         if self.path not in ["/v1/routing-policy","/v1/chat/completions","/v1/telemetry/usage","/v1/telemetry/event","/v1/models"]:
             return self.answer(404,b"{}")
         # Fixed synthetic identity. Do not carry client headers or credentials upstream.
         tracked = self.path == "/v1/chat/completions" and self.command=="POST"
+        usage=self.path=="/v1/telemetry/usage" and self.command=="POST"
+        if usage:
+            record("usage")
         if tracked:
             kind = "tools" if json.loads(data).get("tools") else "plain"
             record(kind)
@@ -138,7 +158,16 @@ class Handler(http.server.BaseHTTPRequestHandler):
         try:
             conn.request(self.command,self.path,data,{"Content-Type":"application/json","Authorization":"Bearer fixture","X-Agent-User-Account":"test-a","X-Agent-User-Department":"lab"})
             r=conn.getresponse()
-            self.answer(r.status,r.read(4<<20),r.getheader("Content-Type","application/json"))
+            body=r.read(4<<20)
+            if usage:
+                record("status "+str(r.status))
+                try:
+                    reply=json.loads(body)
+                    record("accepted "+str(int(reply.get("accepted",0))))
+                    record("duplicate "+str(int(reply.get("duplicated",0))))
+                except (AttributeError,ValueError,TypeError):
+                    pass
+            self.answer(r.status,body,r.getheader("Content-Type","application/json"))
         finally:
             conn.close()
             if tracked:
@@ -310,7 +339,7 @@ if __name__=="__main__":
         if not pid or running()!=pid:
             raise SystemExit("SESSION FAIL")
         mode=sys.argv[2]
-        expected={"real":51,"project":17,"cancel":17}[mode]
+        expected={"real-one":17,"usage":17,"route":34,"real":51,"project":17,"cancel":17}[mode]
         if mode=="cancel":
             time.sleep(5)
         for _ in range(20):
@@ -324,7 +353,14 @@ if __name__=="__main__":
         print(f"DELTA gateway_private={g} plugin_private={p} plugin_company={c} missing={m} gateway_missing={gm} plugin_missing={pm} gap={g-p}")
         if not tools+plain and not (g or p or c or m):
             raise SystemExit("LEDGER CHECK NO_REQUEST")
-        if c or gm or (m and mode!="cancel") or g<expected or not tools+plain:
+        if c or gm or (m and mode!="cancel") or not tools+plain:
+            raise SystemExit("LEDGER FAIL")
+        if p==0 and mode!="cancel":
+            print("TELEMETRY CHECK NO_PLUGIN_TOKENS")
+        if sys.argv[3:] and sys.argv[3]!="0":
+            print("LEDGER CHECK CLI_INCOMPLETE")
+            sys.exit(0)
+        if g<expected:
             raise SystemExit("LEDGER FAIL")
         if mode=="cancel" and not delayed:
             print("CANCEL CHECK DELAY_NOT_HIT")

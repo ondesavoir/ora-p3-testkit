@@ -2,6 +2,21 @@
 
 在 Windows 上观察真实 CodeAgent ACP，在 WSL 里验证部门网关与 PostgreSQL。控制台内嵌在程序中，无需安装浏览器扩展或使用外部 Agent。向外反馈时只复制经批准的诊断文本。仓库未包含任何公司模型凭据、公司程序或网关源码。
 
+## v1.0.13 托管路由与用量诊断
+
+沿用下方 v1.0.11 的环境及已解密插件包，先在 Windows 仓库目录执行 `git pull --ff-only`。短时间内连续启动时 Windows 可能暂时无法连接 WSL，自动重试成功即可继续。逐条运行，每条独立启停本机网关。
+
+| 命令 | 观察目标 |
+| --- | --- |
+| `.\lab.cmd real-one` | 一轮后立即正常退出，比较 before_stop 与 after_stop |
+| `.\lab.cmd usage` | 一轮后保持运行约 12 秒，比较 turn1、wait2、wait12，覆盖当前插件默认 10 秒定时上报 |
+| `.\lab.cmd real` | 三轮连续请求，复现快速重发 |
+| `.\lab.cmd route` | 首轮后等待约 12 秒再发第二轮，比较延迟与快速重发的 BLOCK 和账本 |
+
+若 real 在第二轮被拦截，仍请独立运行 route。CONFIG 的 changed 仅表示托管配置文件字节有变化。guard 和 BLOCK reason 给出具体检查结果。MODEL 只报告模型类别，managed_short 和 managed_full 是允许的两种标识。配置中 key、地址、完整模型名和日志原文不会输出。缺少用量、缺少前值或计数回退时 delta 为 NA。
+
+SAMPLE 为采样时的账本增量与队列行数。queue 和 dead 含事件及用量记录，不能视为 Token 数。posts 是实验入口收到的用量上报次数，http 是最后一次网关响应码（0 表示尚未观察到响应），accepted 和 duplicate 来自上报回执。stop_ack 指插件成功回复停止请求。被拦截后宿主可能已终止，此时以 after_stop 和最终 DELTA 为准。CLI_INCOMPLETE 表示缺少完整轮次，避免把未执行轮次算成丢失用量。仅复制四段 ORA-P3 到 END，无需提供配置或队列文件。
+
 ## v1.0.12 策略预检
 
 在 Windows 仓库目录运行 `.\lab.cmd policy`，自动启动实验、对照 WSL 与 Windows 侧策略并停止。无需 CLI、插件或 config.json。Windows 对连接失败和暂时不可用的网关最多等待 15 秒，拒绝跳转、错误策略及缺失字段。若 WSL_POLICY 和 WIN_POLICY 均通过，再运行 `.\lab.cmd real`。真实 CLI 启动前也执行相同的 Windows 检查。

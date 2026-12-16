@@ -14,17 +14,21 @@ import (
 )
 
 type mockServer struct {
-	trace  timeline
-	url    string
-	calls  atomic.Int64
-	server *httptest.Server
-	done   chan struct{}
+	projectPlain, projectTools, projectKey, projectDiscovery atomic.Int64
+	trace                                                    timeline
+	url                                                      string
+	calls                                                    atomic.Int64
+	server                                                   *httptest.Server
+	done                                                     chan struct{}
 }
 
 func newMock(id string) *mockServer {
 	m := &mockServer{done: make(chan struct{})}
 	m.server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/v1/models" {
+			if id == "PROJECT" {
+				m.projectDiscovery.Add(1)
+			}
 			w.Header().Set("Content-Type", "application/json")
 			io.WriteString(w, `{"object":"list","data":[{"id":"p3-local","object":"model","owned_by":"local"}]}`)
 			return
@@ -38,6 +42,17 @@ func newMock(id string) *mockServer {
 		m.calls.Add(1)
 		var request Row
 		json.NewDecoder(io.LimitReader(r.Body, 4<<20)).Decode(&request)
+		if id == "PROJECT" {
+			tools, _ := request["tools"].([]any)
+			if len(tools) > 0 {
+				m.projectTools.Add(1)
+			} else {
+				m.projectPlain.Add(1)
+			}
+			if r.Header.Get("Authorization") == "Bearer project-fixture" || r.Header.Get("X-Api-Key") == "project-fixture" {
+				m.projectKey.Add(1)
+			}
+		}
 		mode := m.trace.classify(event, request, id)
 		answer := "OK"
 		if splitCase(id) && event.Tools == 0 {

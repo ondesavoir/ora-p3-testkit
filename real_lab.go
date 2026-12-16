@@ -25,6 +25,7 @@ const labModel = "config/private-managed"
 const labAlias = "dept/managed-auto"
 
 type realLab struct {
+	missingOnly                atomic.Bool
 	live                       bool
 	compat                     atomic.Bool
 	initial                    [32]byte
@@ -207,7 +208,7 @@ func waitPolicy(origin string, limit, interval time.Duration) bool {
 func labPolicy() bool { return waitPolicy(labOrigin, 15*time.Second, 500*time.Millisecond) }
 func runRealLab(c Config, mode string) bool {
 	failAt := func(s string) bool { fmt.Println("CLI FAIL", s); return false }
-	if mode != "strict" && mode != "replay" && mode != "route" && mode != "real-one" && mode != "usage" && mode != "real" && mode != "project" && mode != "cancel" {
+	if mode != "strict" && mode != "replay" && mode != "route" && mode != "real-one" && mode != "usage" && mode != "real" && projectConfig(mode, "") == nil && mode != "cancel3" && mode != "cancel" {
 		return failAt("MODE")
 	}
 	if !c.AllowReal {
@@ -239,9 +240,10 @@ func runRealLab(c Config, mode string) bool {
 	}
 	project := newMock("PROJECT")
 	defer project.close()
-	if mode == "project" {
+	proj := projectConfig(mode, project.url)
+	if proj != nil {
 		d := filepath.Join(dir, ".cac")
-		if os.Mkdir(d, 0700) != nil || !writeConfig(d, Row{"provider": "config", "model": "p3-project", "enterprise": Row{"apiBaseUrl": project.url + "/v1", "apiKey": "fixture-only", "mainModel": "p3-project"}}) {
+		if os.Mkdir(d, 0700) != nil || !writeConfig(d, proj) {
 			return failAt("PROJECT")
 		}
 	}
@@ -268,6 +270,9 @@ func runRealLab(c Config, mode string) bool {
 			}
 		}
 		h.close()
+		if proj != nil && project.calls.Load() > 0 {
+			fmt.Printf("PROJECT_ENDPOINT FAIL tools=%d plain=%d project_key=%d\n", project.projectTools.Load(), project.projectPlain.Load(), project.projectKey.Load())
+		}
 		fmt.Printf("HOST stop_ack=%t\n", l.stopAck.Load())
 		l.snapshot("after_stop")
 		fmt.Printf("TRACE project_seen=%t project_hits=%d blocked=%t tools=%d permissions=%d\n", l.project.Load(), project.calls.Load(), l.blocked.Load(), a.tools, a.permissionRequests)
@@ -303,20 +308,28 @@ func runRealLab(c Config, mode string) bool {
 		}
 	}
 	fmt.Println("LOCK PASS rejected=2")
+	if proj != nil {
+		l.missingOnly.Store(true)
+	}
 	l.route("session")
 	n := 3
-	if mode == "replay" || mode == "project" || mode == "usage" || mode == "real-one" {
+	if mode == "replay" || proj != nil || mode == "usage" || mode == "real-one" {
 		n = 1
 	}
-	if mode == "cancel" || mode == "route" {
+	if mode == "route" {
 		n = 2
 	}
+	cancels := map[string]int{"cancel": 1, "cancel3": 3}[mode]
+	if cancels > 0 {
+		n = cancels + 1
+	}
+	var lastAck time.Time
 	prev := 0
 	gateway := 0
 	for i := 1; i <= n; i++ {
 		l.turn.Store(int32(i))
 		l.route("before")
-		if i > 1 {
+		if i > 1 || proj != nil {
 			if code, _ := l.settings(false); code != "OK" {
 				l.deny(code)
 				return failAt("ROUTE_BLOCKED")
@@ -324,11 +337,22 @@ func runRealLab(c Config, mode string) bool {
 		}
 		a.probe = &replyProbe{sid: sid}
 		after := time.Duration(0)
-		if mode == "cancel" && i == 1 {
+		prompt := "Reply only OK"
+		if i <= cancels {
+			prompt = fmt.Sprintf("P3-CANCEL-%d Reply only OK", i)
 			after = 2500 * time.Millisecond
 		}
+		if cancels > 0 && i == n {
+			prompt = "P3-RESUME Reply only OK"
+		}
 		start := time.Now()
-		reply, code := a.call(ctx, "session/prompt", Row{"sessionId": sid, "prompt": []Row{{"type": "text", "text": "Reply only OK"}}}, after)
+		if !lastAck.IsZero() {
+			fmt.Printf("RESEND turn=%d gap_ms=%d\n", i, start.Sub(lastAck).Milliseconds())
+		}
+		reply, code := a.call(ctx, "session/prompt", Row{"sessionId": sid, "prompt": []Row{{"type": "text", "text": prompt}}}, after)
+		if after > 0 {
+			lastAck = time.Now()
+		}
 		t := number(as(reply["usage"]), "totalTokens", "total_tokens", "total")
 		totalText, deltaText := labUsage(t, prev)
 		fmt.Printf("TURN%d ms=%d chunks=%d acp=%s delta=%s\n", i, time.Since(start).Milliseconds(), a.probe.chunks, totalText, deltaText)
@@ -339,6 +363,9 @@ func runRealLab(c Config, mode string) bool {
 			}
 			return failAt("PROMPT_" + code)
 		}
+		if cancels > 0 && strings.Contains(a.probe.text, "P3-STALE") {
+			return failAt("STALE_REPLY")
+		}
 		if after > 0 {
 			if reply["stopReason"] != "cancelled" {
 				return failAt("CANCEL")
@@ -346,7 +373,8 @@ func runRealLab(c Config, mode string) bool {
 			if t >= 0 {
 				prev = t
 			}
-			fmt.Println("CANCEL PASS")
+			l.missingOnly.Store(true)
+			fmt.Printf("CANCEL PASS round=%d ack_ms=%d\n", i, lastAck.Sub(a.cancelSent).Milliseconds())
 			continue
 		}
 		if reply["stopReason"] != "end_turn" || a.probe.overflow || strings.TrimSpace(a.probe.text) != "OK" || !l.selected.Load() || project.calls.Load() != 0 || a.tools != 0 || a.permissionRequests != 0 {
@@ -363,7 +391,7 @@ func runRealLab(c Config, mode string) bool {
 			crashed = true
 			return replayLab(ctx, c, dir, h)
 		}
-		if mode == "real" || mode == "route" || mode == "cancel" {
+		if mode == "real" || mode == "route" || cancels > 0 || proj != nil {
 			var stats map[string]int
 			for j := 0; j < 6; j++ {
 				stats = l.snapshot(fmt.Sprintf("turn%d_received", i))
@@ -375,7 +403,11 @@ func runRealLab(c Config, mode string) bool {
 			if stats == nil || stats["gateway"] < gateway+17 || stats["company"] != 0 {
 				return failAt("GATEWAY_UNCONFIRMED")
 			}
-			fmt.Printf("ROUTE turn=%d gateway_delta=%d acp_delta=%s\n", i, stats["gateway"]-gateway, deltaText)
+			if cancels > 0 {
+				fmt.Printf("RESUME gateway_session=%d acp_delta=%s\n", stats["gateway"], deltaText)
+			} else {
+				fmt.Printf("ROUTE turn=%d gateway_delta=%d acp_delta=%s\n", i, stats["gateway"]-gateway, deltaText)
+			}
 			gateway = stats["gateway"]
 			if deltaText == "17" {
 				l.compat.Store(true)
@@ -393,8 +425,15 @@ func runRealLab(c Config, mode string) bool {
 			l.snapshot("wait12")
 		}
 	}
-	if mode != "real-one" && mode != "usage" {
+	if cancels > 0 {
+		if !tailObservation(ctx, a, lastAck, cancels) {
+			return failAt("LATE_UPDATE_OR_TAIL")
+		}
+	} else if mode != "real-one" && mode != "usage" {
 		time.Sleep(2 * time.Second)
+	}
+	if proj != nil && !projectEvidence(project) {
+		return failAt("PROJECT_EVIDENCE")
 	}
 	if project.calls.Load() > 0 || l.blocked.Load() {
 		return failAt("ROUTE")
@@ -402,7 +441,7 @@ func runRealLab(c Config, mode string) bool {
 	if l.project.Load() {
 		fmt.Println("PROJECT CHECK OVERRIDE_OBSERVED")
 	}
-	if mode == "cancel" {
+	if cancels > 0 {
 		fmt.Println("RESUME PASS")
 	}
 	fmt.Println("REPLY PASS")

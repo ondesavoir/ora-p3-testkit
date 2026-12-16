@@ -92,6 +92,31 @@ def record(name):
 
 # Per-process fingerprints for the single isolated replay. No payloads on disk.
 accepted_hashes=set()
+delay_lock=threading.Lock()
+delayed_turns=set()
+
+def traffic():
+    events=Path("requests.log").read_text().splitlines()
+    counts={key:events.count(key) for key in ("tools","plain","closed","delayed","finished","project_key","managed_key","other_key","project_model","plain_project_key","tools_project_key","stale","retry")}
+    counts["pending"]=counts["tools"]+counts["plain"]-counts["closed"]-counts["finished"]
+    return counts
+
+def delay_request(payload):
+    if not Path("delay").exists():
+        return False
+    last=next((m for m in reversed(payload.get("messages",[])) if m.get("role")=="user"),{})
+    text=json.dumps(last.get("content",""))
+    turn=next((i for i in range(1,4) if "P3-CANCEL-"+str(i) in text),None)
+    if turn is None or "P3-RESUME" in text:
+        return False
+    with delay_lock:
+        if turn in delayed_turns:
+            record("retry")
+        else:
+            delayed_turns.add(turn)
+            record("delayed")
+    return True
+
 def snapshot():
     pid,before=json.loads(Path("baseline.json").read_text())
     if pid!=os.getpid():
@@ -131,6 +156,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.answer(200,payload.encode(),"text/event-stream")
         if self.command=="POST" and self.path=="/__p3/match":
             return self.answer(200,json.dumps({"matched":data in accepted_hashes}).encode())
+        if self.command=="GET" and self.path=="/__p3/traffic":
+            return self.answer(200,json.dumps(traffic()).encode())
         if self.command=="GET" and self.path=="/__p3/summary":
             try:
                 return self.answer(200,json.dumps(snapshot()).encode())
@@ -143,27 +170,41 @@ class Handler(http.server.BaseHTTPRequestHandler):
         usage=self.path=="/v1/telemetry/usage" and self.command=="POST"
         if usage:
             record("usage")
+        delayed=False
         if tracked:
-            kind = "tools" if json.loads(data).get("tools") else "plain"
+            request=json.loads(data)
+            kind="tools" if request.get("tools") else "plain"
             record(kind)
-            if kind=="tools" and Path("delay").exists():
+            auth=self.headers.get("Authorization","")
+            key=self.headers.get("X-Api-Key","")
+            if auth=="Bearer project-fixture" or key=="project-fixture":
+                record("project_key")
+                record(kind+"_project_key")
+            elif auth=="Bearer fixture-only" or key=="fixture-only":
+                record("managed_key")
+            else:
+                record("other_key")
+            if "p3-project" in str(request.get("model","")):
+                record("project_model")
+            delayed=kind=="tools" and delay_request(request)
+            if delayed:
+                time.sleep(5)
+                import select, socket
                 try:
-                    Path("delay").unlink()
-                except FileNotFoundError:
-                    pass
-                else:
-                    record("delayed")
-                    time.sleep(5)
-                    # A cancelled request must not be submitted after the wait.
-                    import select, socket
-                    if select.select([self.connection],[],[],0)[0] and not self.connection.recv(1,socket.MSG_PEEK):
-                        record("closed")
-                        return
+                    disconnected=select.select([self.connection],[],[],0)[0] and not self.connection.recv(1,socket.MSG_PEEK)
+                except OSError:
+                    disconnected=True
+                if disconnected:
+                    record("closed")
+                    return
+                record("stale")
         conn=http.client.HTTPSConnection(ADDR,25433,context=self.server.tls,timeout=30)
         try:
             conn.request(self.command,self.path,data,{"Content-Type":"application/json","Authorization":"Bearer fixture","X-Agent-User-Account":"test-a","X-Agent-User-Department":"lab"})
             r=conn.getresponse()
             body=r.read(4<<20)
+            if delayed:
+                body=body.replace(b'"OK"',b'"P3-STALE"')
             if usage:
                 record("status "+str(r.status))
                 try:
@@ -342,16 +383,15 @@ if __name__=="__main__":
         if not running():
             raise SystemExit("START FAIL")
         Path("baseline.json").write_text(json.dumps([running(),ledger(detail=True)]))
-        if sys.argv[2:]==["cancel"]:
+        if sys.argv[2:] in (["cancel"],["cancel3"]):
             Path("delay").touch()
     elif op=="inspect":
         pid,before=json.loads(Path("baseline.json").read_text())
         if not pid or running()!=pid:
             raise SystemExit("SESSION FAIL")
         mode=sys.argv[2]
-        expected={"strict":51,"replay":17,"real-one":17,"usage":17,"route":34,"real":51,"project":17,"cancel":17}[mode]
-        if mode=="cancel":
-            time.sleep(5)
+        expected={"strict":51,"replay":17,"real-one":17,"usage":17,"route":34,"real":51,"project-model":17,"project-url":17,"project-key":17,"project-all":17,"cancel":17,"cancel3":17}[mode]
+        cancels={"cancel":1,"cancel3":3}.get(mode,0)
         for _ in range(20):
             g,p,c,_,m,gm,pm=[a-b for a,b in zip(ledger(detail=True),before)]
             if g>=expected and p>=expected:
@@ -361,20 +401,35 @@ if __name__=="__main__":
         tools,plain,delayed,closed,finished=[events.count(k) for k in ("tools","plain","delayed","closed","finished")]
         print(f"HTTP tools={tools} plain={plain} delayed={delayed} closed={closed} pending={tools+plain-closed-finished}")
         print(f"DELTA gateway_private={g} plugin_private={p} plugin_company={c} missing={m} gateway_missing={gm} plugin_missing={pm} gap={g-p}")
+        if mode.startswith("project-"):
+            t=traffic()
+            print("INGRESS "+" ".join(f"{k}={t[k]}" for k in ("managed_key","project_key","other_key","project_model","plain_project_key","tools_project_key")))
+            if t["project_key"] or t["project_model"]:
+                raise SystemExit("PROJECT FAIL OVERRIDE_AT_INGRESS")
+            if t["other_key"]:
+                print("PROJECT CHECK KEY_UNCONFIRMED")
+            if not plain:
+                print("PROJECT_AUX CHECK NOT_OBSERVED")
+        if cancels:
+            t=traffic()
+            print(f"CANCEL_HTTP retry={t['retry']} open_at_5s={t['stale']}")
+            print(f"CANCEL_LEDGER expected={cancels} plugin_missing={pm} recovery_tokens={p}")
+            if pm!=cancels or p!=17:
+                print("CANCEL_LEDGER CHECK COMPARE_USAGE")
         if not tools+plain and not (g or p or c or m):
             raise SystemExit("LEDGER CHECK NO_REQUEST")
-        if c or gm or (m and mode!="cancel") or not tools+plain:
+        if c or gm or (m and not cancels) or not tools+plain:
             raise SystemExit("LEDGER FAIL")
-        if p==0 and mode!="cancel":
+        if p==0 and not cancels:
             print("TELEMETRY CHECK NO_PLUGIN_TOKENS")
         if sys.argv[3:] and sys.argv[3]!="0":
             print("LEDGER CHECK CLI_INCOMPLETE")
             sys.exit(0)
         if g<expected:
             raise SystemExit("LEDGER FAIL")
-        if mode=="cancel" and not delayed:
+        if cancels and delayed!=cancels:
             print("CANCEL CHECK DELAY_NOT_HIT")
-        if m or g!=expected or p!=expected or tools+plain!=closed+finished or (mode=="cancel" and not closed):
+        if m or g!=expected or p!=expected or tools+plain!=closed+finished or (cancels and (closed!=cancels or delayed!=cancels or t["stale"] or t["retry"])):
             print("LEDGER CHECK COMPARE_REQUESTS")
         else:
             print("LEDGER PASS selected="+str(g))

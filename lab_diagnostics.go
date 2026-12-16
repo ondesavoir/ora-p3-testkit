@@ -59,7 +59,7 @@ func (l *realLab) settings(pin bool) (string, string) {
 	key := str(ent["apiKey"]) == "fixture-only"
 	provider := s["provider"] == "config"
 	kind := providerKind(s)
-	compatible := key && url == l.proxy && labURL.MatchString(url) && !pin && l.compat.Load() && l.selected.Load() && compatibleKind(kind) && privateID(str(s["model"])) && privateID(str(ent["mainModel"]))
+	compatible := key && url == l.proxy && labURL.MatchString(url) && !pin && ((l.compat.Load() && compatibleKind(kind)) || (l.missingOnly.Load() && kind == "missing")) && l.selected.Load() && privateID(str(s["model"])) && privateID(str(ent["mainModel"]))
 	state := fmt.Sprintf("changed=%t proxy_same=%t fixture_key=%t provider=%t model=%s main=%s", sha256.Sum256(b) != l.initial, url == l.proxy, key, provider, labClass(str(s["model"])), labClass(str(ent["mainModel"])))
 	state += fmt.Sprintf(" provider_kind=%s compatible=%t", kind, !provider && compatible)
 	switch {

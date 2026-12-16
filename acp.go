@@ -16,6 +16,7 @@ import (
 )
 
 type client struct {
+	cancelSent         time.Time
 	logLocal           *localLog
 	permissionRequests int
 	privateID          string
@@ -73,6 +74,7 @@ func (c *client) call(ctx context.Context, method string, p Row, after time.Dura
 		case <-timer:
 			timer = nil
 			cancelled = true
+			c.cancelSent = time.Now()
 			if c.trace != nil {
 				c.trace.markCancel()
 			}

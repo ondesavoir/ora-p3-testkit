@@ -8,7 +8,12 @@ if /I "%~1"=="usage" goto usage
 if /I "%~1"=="strict" goto strict
 if /I "%~1"=="replay" goto replay
 if /I "%~1"=="real" goto real
-if /I "%~1"=="project" goto project
+if /I "%~1"=="project" goto matrix
+if /I "%~1"=="project-model" goto model
+if /I "%~1"=="project-url" goto url
+if /I "%~1"=="project-key" goto key
+if /I "%~1"=="project-all" goto project
+if /I "%~1"=="cancel3" goto triple
 if /I "%~1"=="cancel" goto cancel
 if /I "%~1"=="managed" goto managed
 if /I "%~1"=="setup" goto setup
@@ -17,10 +22,10 @@ if /I "%~1"=="start" goto start
 if /I "%~1"=="test" goto test
 if /I "%~1"=="stop" goto stop
 if /I "%~1"=="ledger" goto ledger
-echo Usage: lab.cmd setup ^| verify ^| managed ^| policy ^| real-one ^| usage ^| route ^| strict ^| replay ^| real ^| project ^| cancel ^| start ^| test ^| ledger ^| stop
+echo Usage: lab.cmd setup ^| verify ^| managed ^| policy ^| real-one ^| usage ^| route ^| strict ^| replay ^| real ^| project ^| project-model ^| project-url ^| project-key ^| project-all ^| cancel ^| cancel3 ^| start ^| test ^| ledger ^| stop
 exit /b 2
 :policy
-echo ORA-P3/1.0.14 POLICY
+echo ORA-P3/1.0.15 POLICY
 wsl.exe --exec python3 wsl/stack.py fresh
 if errorlevel 1 goto starterror
 wsl.exe --exec python3 wsl/stack.py policy
@@ -49,13 +54,32 @@ goto labcli
 :real
 set "scenario=real"
 goto labcli
+:matrix
+set "failed=0"
+for %%G in (project-model project-url project-key project-all) do (
+  call "%~f0" %%G
+  if errorlevel 1 set "failed=1"
+)
+exit /b %failed%
+:model
+set "scenario=project-model"
+goto labcli
+:url
+set "scenario=project-url"
+goto labcli
+:key
+set "scenario=project-key"
+goto labcli
+:triple
+set "scenario=cancel3"
+goto labcli
 :project
-set "scenario=project"
+set "scenario=project-all"
 goto labcli
 :cancel
 set "scenario=cancel"
 :labcli
-echo ORA-P3/1.0.14 CLI %scenario%
+echo ORA-P3/1.0.15 CLI %scenario%
 wsl.exe --exec python3 wsl/stack.py fresh
 if errorlevel 1 goto starterror
 wsl.exe --exec python3 wsl/stack.py baseline %scenario%
@@ -70,7 +94,7 @@ if errorlevel 1 goto starterror
 echo END
 exit /b 0
 :managed
-echo ORA-P3/1.0.14 MANAGED
+echo ORA-P3/1.0.15 MANAGED
 wsl.exe --exec python3 wsl/stack.py fresh
 if errorlevel 1 goto starterror
 wsl.exe --exec python3 wsl/stack.py baseline

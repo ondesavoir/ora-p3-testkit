@@ -22,7 +22,7 @@ import (
 	"time"
 )
 
-const version = "1.0.15"
+const version = "1.0.16"
 
 //go:embed index.html
 var page string
@@ -98,7 +98,7 @@ func main() {
 		return
 	}
 	if len(os.Args) > 1 && os.Args[1] == "--managed-lab" {
-		pkg := "ora-space.codeagent-v0.7.2-p3.1.orax"
+		pkg := "ora-space.codeagent-v0.7.2-p3.2.orax"
 		if len(os.Args) == 3 {
 			pkg = os.Args[2]
 		}

@@ -9,6 +9,15 @@ const personal = path.join(root, ".cac", "settings.json"),
   local = path.join(managed, "settings.local.json");
 const fixture = JSON.stringify({ enterprise: { apiKey: "fixture-only" } });
 const origin = "http://127.0.0.1:25430";
+const mode = Deno.args[0] ?? "managed";
+const fault = ["fault", "refuse", "no-replay"].includes(mode);
+let handle,
+  active = "config/private-managed",
+  held,
+  switches = 0,
+  cancels = 0,
+  toolEvents = 0;
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let phase = "BRIDGE", child;
 const timeout = setTimeout(() => {
   console.log(phase, "FAIL TIMEOUT");
@@ -23,6 +32,10 @@ try {
   assert.equal(policy.target, "private");
   assert.equal(policy.privateModelId, "p3-local");
   assert.equal(policy.fallbackModelId, "p3-company");
+  assert.equal(
+    policy.allowLocalFallback,
+    mode === "fault" || mode === "no-replay",
+  );
   console.log("BRIDGE PASS");
   phase = "PLUGIN";
   Deno.mkdirSync(path.dirname(personal));
@@ -82,6 +95,37 @@ try {
   const sessionId = crypto.randomUUID(),
     model = "config/private-managed",
     other = "w3/p3-company";
+  async function compareDisconnect(url, key, i) {
+    const read = async () =>
+      await (await fetch(origin + "/__p3/traffic")).json();
+    const a = await read(), control = new AbortController();
+    const pending = fetch(url + "/chat/completions", {
+      method: "POST",
+      signal: control.signal,
+      headers: {
+        "content-type": "application/json",
+        authorization: "Bearer " + key,
+      },
+      body: JSON.stringify({
+        stream: true,
+        model: "private-managed",
+        messages: [{ role: "user", content: "P3-CANCEL-" + i }],
+        tools: [{ type: "function", function: { name: "probe" } }],
+      }),
+    }).then((r) => r.status, () => -1);
+    await sleep(2500);
+    control.abort();
+    const result = await pending;
+    await sleep(3100);
+    const b = await read();
+    console.log(
+      "DISCONNECT " + (i === 1 ? "DIRECT" : "PLUGIN") + " delayed=" +
+        (b.delayed - a.delayed) + " closed=" + (b.closed - a.closed) +
+        " open_at_5s=" + (b.stale - a.stale) + " pending=" + b.pending,
+    );
+    assert.equal(result, -1);
+    assert.equal(b.delayed - a.delayed, 1);
+  }
   async function dispatch({ id, method, params: p, error }) {
     if (method === "ora/register") {
       return send({
@@ -98,6 +142,16 @@ try {
         JSON.parse(Deno.readTextFileSync(path.join(managed, "settings.json")))
           .enterprise;
       assert.match(e.apiBaseUrl, /^http:\/\/127\.0\.0\.1:\d+\/v1\/?$/);
+      handle = e.apiKey;
+      assert.match(
+        handle,
+        /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
+      );
+      assert(
+        !Deno.readTextFileSync(path.join(managed, "settings.json")).includes(
+          "fixture-only",
+        ),
+      );
       proxy = e.apiBaseUrl.replace(/\/$/, "");
       console.log(
         "GUARD PASS isolated=1 fixture_copy=" +
@@ -108,6 +162,13 @@ try {
     if (method === "ora/childprocess/write") {
       await send({ id, result: {} });
       const q = JSON.parse(Buffer.from(p.bytesBase64, "base64").toString());
+      if (fault && q.method === "session/cancel") {
+        assert(held != null);
+        cancels++;
+        const oid = held;
+        held = null;
+        return stdout({ id: oid, result: { stopReason: "cancelled" } });
+      }
       if (q.id == null) return;
       let result;
       if (q.method === "initialize") {
@@ -131,13 +192,83 @@ try {
             options: [model, other].map((value) => ({ value, name: value })),
           }],
         };
+      } else if (
+        fault &&
+        (q.method === "session/set_model" ||
+          q.method === "session/set_config_option")
+      ) {
+        active = q.params.value ?? q.params.modelId;
+        assert.equal(active, other);
+        switches++;
+        result = {
+          configOptions: [{
+            id: "model",
+            category: "model",
+            type: "select",
+            currentValue: active,
+            options: [model, other].map((value) => ({ value, name: value })),
+          }],
+        };
+      } else if (fault && q.method === "session/prompt") {
+        calls++;
+        if (active === model) {
+          assert.equal(calls, 1);
+          held = q.id;
+          if (mode === "no-replay") {
+            toolEvents++;
+            await stdout({
+              method: "session/update",
+              params: {
+                sessionId,
+                update: {
+                  sessionUpdate: "tool_call",
+                  toolCallId: "mock-tool",
+                  title: "fixture",
+                  status: "completed",
+                  kind: "read",
+                },
+              },
+            });
+            await sleep(100);
+          }
+          const status = await fetch(proxy + "/chat/completions", {
+            method: "POST",
+            headers: {
+              authorization: "Bearer " + handle,
+              "content-type": "application/json",
+            },
+            body: JSON.stringify({
+              model: "private-managed",
+              stream: true,
+              messages: [{ role: "user", content: "OK" }],
+            }),
+          }).then((r) => r.status, () => -1);
+          console.log("INJECT proxy_status=" + status);
+          return;
+        }
+        assert.equal(mode, "fault");
+        assert.equal(calls, 2);
+        await stdout({
+          method: "session/update",
+          params: {
+            sessionId,
+            update: {
+              sessionUpdate: "agent_message_chunk",
+              content: { type: "text", text: "MOCK COMPANY" },
+            },
+          },
+        });
+        result = {
+          stopReason: "end_turn",
+          usage: { inputTokens: 8, outputTokens: 3, totalTokens: 11 },
+        };
       } else if (q.method === "session/prompt") {
         assert.equal(++calls, 1);
         const r = await fetch(proxy + "/chat/completions", {
           method: "POST",
           headers: {
             "content-type": "application/json",
-            authorization: "Bearer fixture-only",
+            authorization: "Bearer " + handle,
           },
           body: JSON.stringify({
             model: "private-managed",
@@ -207,11 +338,40 @@ try {
       if (p.id === 13) {
         assert(p.error);
         console.log("LOCK PASS rejected=2");
-        phase = "PROXY";
+        phase = "AUTH";
+        const bad = await fetch(proxy + "/models", {
+          headers: { authorization: "Bearer fixture-only" },
+        });
+        assert.equal(bad.status, 401);
+        await bad.body?.cancel();
+        console.log("AUTH PASS handle=1 direct_key_rejected=1");
+        if (mode === "trace") {
+          phase = "TRACE";
+          await compareDisconnect(origin + "/v1", "fixture-only", 1);
+          await compareDisconnect(proxy, handle, 2);
+          return send({ id: 2, method: "agent/stop", params: {} });
+        }
+        phase = fault ? "FAULT" : "PROXY";
         return acp(14, "session/prompt", {
           sessionId,
           prompt: [{ type: "text", text: "OK" }],
         });
+      }
+      if (p.id === 14 && fault) {
+        console.log(
+          "FAULT mode=" + mode + " calls=" + calls + " switches=" + switches +
+            " cancels=" + cancels + " tools=" + toolEvents + " stop=" +
+            p.result?.stopReason,
+        );
+        assert.equal(cancels, 1);
+        assert.equal(switches, mode === "refuse" ? 0 : 1);
+        assert.equal(calls, mode === "fault" ? 2 : 1);
+        assert(!p.error);
+        if (mode === "fault") assert.equal(p.result.stopReason, "end_turn");
+        if (mode === "no-replay") assert.equal(toolEvents, 1);
+        console.log("FAULT PASS");
+        await sleep(500);
+        return send({ id: 2, method: "agent/stop", params: {} });
       }
       if (p.id === 14) {
         assert.equal(calls, 1);

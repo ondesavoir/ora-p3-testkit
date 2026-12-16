@@ -9,7 +9,7 @@ import (
 
 func TestProviderGuard(t *testing.T) {
 	l := &realLab{live: true, managed: t.TempDir()}
-	ent := Row{"apiBaseUrl": "http://127.0.0.1:4312/v1", "apiKey": "fixture-only", "mainModel": "private-managed"}
+	ent := Row{"apiBaseUrl": "http://127.0.0.1:4312/v1", "apiKey": "12345678-abcd-4def-8abc-123456789abc", "mainModel": "private-managed"}
 	cfg := Row{"provider": "config", "enterprise": ent, "model": "private-managed"}
 	check := func(pin bool, want string) {
 		t.Helper()
@@ -41,7 +41,7 @@ func TestProviderGuard(t *testing.T) {
 	cfg["model"] = labModel
 	ent["apiKey"] = "secret"
 	check(false, "KEY_CHANGED")
-	ent["apiKey"] = "fixture-only"
+	ent["apiKey"] = "12345678-abcd-4def-8abc-123456789abc"
 	ent["mainModel"] = "other"
 	check(false, "MODEL_CHANGED")
 	ent["mainModel"] = labModel

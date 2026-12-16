@@ -166,6 +166,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if self.path not in ["/v1/routing-policy","/v1/chat/completions","/v1/telemetry/usage","/v1/telemetry/event","/v1/models"]:
             return self.answer(404,b"{}")
         # Fixed synthetic identity. Do not carry client headers or credentials upstream.
+        scenario=Path("scenario").read_text() if Path("scenario").exists() else ""
+        inject=scenario in ("fault","no-replay","refuse")
         tracked = self.path == "/v1/chat/completions" and self.command=="POST"
         usage=self.path=="/v1/telemetry/usage" and self.command=="POST"
         if usage:
@@ -186,6 +188,16 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 record("other_key")
             if "p3-project" in str(request.get("model","")):
                 record("project_model")
+            if scenario=="fault-cli" and kind=="tools":
+                with delay_lock:
+                    if "fault504" not in Path("requests.log").read_text().splitlines():
+                        record("fault504")
+                        record("finished")
+                        return self.answer(504,b'{"error":"synthetic timeout"}')
+            if inject:
+                record("fault504")
+                record("finished")
+                return self.answer(504,b'{"error":"synthetic timeout"}')
             delayed=kind=="tools" and delay_request(request)
             if delayed:
                 time.sleep(5)
@@ -205,6 +217,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
             body=r.read(4<<20)
             if delayed:
                 body=body.replace(b'"OK"',b'"P3-STALE"')
+            if inject and self.path=="/v1/routing-policy" and r.status==200:
+                policy=json.loads(body)
+                policy["allowLocalFallback"]=scenario!="refuse"
+                body=json.dumps(policy).encode()
             if usage:
                 record("status "+str(r.status))
                 try:
@@ -248,6 +264,7 @@ def serve():
             raise RuntimeError("SPOOL_MARKER_MISSING")
         marker.touch(exist_ok=False)
     Path("delay").unlink(missing_ok=True)
+    Path("scenario").unlink(missing_ok=True)
     Path("requests.log").write_text("")
     certificates()
     context=ssl.create_default_context(cafile="ca.pem")
@@ -383,14 +400,28 @@ if __name__=="__main__":
         if not running():
             raise SystemExit("START FAIL")
         Path("baseline.json").write_text(json.dumps([running(),ledger(detail=True)]))
-        if sys.argv[2:] in (["cancel"],["cancel3"]):
+        if sys.argv[2:] in (["fault-cli"],["fault"],["no-replay"],["refuse"],["trace"]):
+            Path("scenario").write_text(sys.argv[2])
+        if sys.argv[2:] in (["cancel"],["cancel3"],["trace"]):
             Path("delay").touch()
+    elif op=="mockcheck":
+        pid,before=json.loads(Path("baseline.json").read_text())
+        if not pid or running()!=pid or Path("scenario").read_text()!=sys.argv[2]:
+            raise SystemExit("SESSION FAIL")
+        events=Path("requests.log").read_text().splitlines()
+        g,p,c,_,m,gm,pm=[a-b for a,b in zip(ledger(detail=True),before)]
+        print(f"MOCK_LEDGER gateway={g} private={p} company={c} missing={m} fault504={events.count('fault504')}")
+        if sys.argv[2]=="trace":
+            if events.count("delayed")!=2:
+                raise SystemExit("TRACE FAIL INJECTION")
+        elif events.count("fault504")!=1 or events.count("managed_key")!=1 or g!=0 or c!=(11 if sys.argv[2]=="fault" else 0):
+            raise SystemExit("FAULT FAIL RECONCILE")
     elif op=="inspect":
         pid,before=json.loads(Path("baseline.json").read_text())
         if not pid or running()!=pid:
             raise SystemExit("SESSION FAIL")
         mode=sys.argv[2]
-        expected={"strict":51,"replay":17,"real-one":17,"usage":17,"route":34,"real":51,"project-model":17,"project-url":17,"project-key":17,"project-all":17,"cancel":17,"cancel3":17}[mode]
+        expected={"fault-cli":17,"strict":51,"replay":17,"real-one":17,"usage":17,"route":34,"real":51,"project-model":17,"project-url":17,"project-key":17,"project-all":17,"cancel":17,"cancel3":17}[mode]
         cancels={"cancel":1,"cancel3":3}.get(mode,0)
         for _ in range(20):
             g,p,c,_,m,gm,pm=[a-b for a,b in zip(ledger(detail=True),before)]
@@ -401,6 +432,12 @@ if __name__=="__main__":
         tools,plain,delayed,closed,finished=[events.count(k) for k in ("tools","plain","delayed","closed","finished")]
         print(f"HTTP tools={tools} plain={plain} delayed={delayed} closed={closed} pending={tools+plain-closed-finished}")
         print(f"DELTA gateway_private={g} plugin_private={p} plugin_company={c} missing={m} gateway_missing={gm} plugin_missing={pm} gap={g-p}")
+        if mode=="fault-cli":
+            print(f"FAULT_INGRESS injected={events.count('fault504')} main_candidates={tools}")
+            if events.count("fault504")!=1 or tools<2 or p!=17:
+                raise SystemExit("FAULT_CLI FAIL RECOVERY")
+            if tools>2:
+                print("FAULT_CLI CHECK EXTRA_REQUESTS")
         if mode.startswith("project-"):
             t=traffic()
             print("INGRESS "+" ".join(f"{k}={t[k]}" for k in ("managed_key","project_key","other_key","project_model","plain_project_key","tools_project_key")))
@@ -418,7 +455,7 @@ if __name__=="__main__":
                 print("CANCEL_LEDGER CHECK COMPARE_USAGE")
         if not tools+plain and not (g or p or c or m):
             raise SystemExit("LEDGER CHECK NO_REQUEST")
-        if c or gm or (m and not cancels) or not tools+plain:
+        if c or gm or (m and not cancels and mode!="fault-cli") or not tools+plain:
             raise SystemExit("LEDGER FAIL")
         if p==0 and not cancels:
             print("TELEMETRY CHECK NO_PLUGIN_TOKENS")
@@ -443,7 +480,7 @@ if __name__=="__main__":
                 break
             time.sleep(.2)
         print(f"DELTA gateway_private={g} plugin_private={p} plugin_company={c} missing={m}")
-        if [g,p,c,m]!=[17,17,0,0]:
+        if traffic()["managed_key"]!=1 or [g,p,c,m]!=[17,17,0,0]:
             raise SystemExit("LEDGER FAIL RECONCILE")
         print("LEDGER PASS selected=17")
     elif op=="ledger":

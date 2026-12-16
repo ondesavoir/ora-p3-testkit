@@ -21,7 +21,7 @@ func TestLabIsolation(t *testing.T) {
 		t.Fatal("profile")
 	}
 	set := func(url string) {
-		if !writeConfig(l.managed, Row{"provider": "config", "enterprise": Row{"apiKey": "fixture-only", "apiBaseUrl": url}}) {
+		if !writeConfig(l.managed, Row{"provider": "config", "enterprise": Row{"apiKey": "12345678-abcd-4def-8abc-123456789abc", "apiBaseUrl": url}}) {
 			t.Fatal("write")
 		}
 	}

@@ -11,11 +11,11 @@ func TestLabDiagnosticCodes(t *testing.T) {
 	l := realLab{managed: t.TempDir()}
 	const proxy = "http://127.0.0.1:4321/v1"
 	for i, x := range []struct{ key, url, provider, want string }{
-		{"fixture-only", proxy, "config", "OK"},
+		{"12345678-abcd-4def-8abc-123456789abc", proxy, "config", "OK"},
 		{"sample-secret", proxy, "config", "KEY_CHANGED"},
-		{"fixture-only", proxy, "other", "PROVIDER_CHANGED"},
-		{"fixture-only", proxy + "/", "config", "PROXY_CHANGED"},
-		{"fixture-only", "https://example.invalid", "config", "PROXY_INVALID"},
+		{"12345678-abcd-4def-8abc-123456789abc", proxy, "other", "PROVIDER_CHANGED"},
+		{"12345678-abcd-4def-8abc-123456789abc", proxy + "/", "config", "PROXY_CHANGED"},
+		{"12345678-abcd-4def-8abc-123456789abc", "https://example.invalid", "config", "PROXY_INVALID"},
 	} {
 		if !writeConfig(l.managed, Row{"enterprise": Row{"apiKey": x.key, "apiBaseUrl": x.url}, "provider": x.provider}) {
 			t.Fatal("write")

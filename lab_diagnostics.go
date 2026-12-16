@@ -14,6 +14,7 @@ import (
 	"time"
 )
 
+var labHandle = regexp.MustCompile("^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$")
 var labURL = regexp.MustCompile("^http://127[.]0[.]0[.]1:[0-9]+/v1/?$")
 
 func labClass(id string) string {
@@ -56,11 +57,15 @@ func (l *realLab) settings(pin bool) (string, string) {
 		l.proxy = url
 		l.initial = sha256.Sum256(b)
 	}
-	key := str(ent["apiKey"]) == "fixture-only"
+	value := str(ent["apiKey"])
+	if pin && l.handle == "" && labHandle.MatchString(value) {
+		l.handle = value
+	}
+	key := l.handle != "" && value == l.handle && !bytes.Contains(b, []byte("fixture-only"))
 	provider := s["provider"] == "config"
 	kind := providerKind(s)
 	compatible := key && url == l.proxy && labURL.MatchString(url) && !pin && ((l.compat.Load() && compatibleKind(kind)) || (l.missingOnly.Load() && kind == "missing")) && l.selected.Load() && privateID(str(s["model"])) && privateID(str(ent["mainModel"]))
-	state := fmt.Sprintf("changed=%t proxy_same=%t fixture_key=%t provider=%t model=%s main=%s", sha256.Sum256(b) != l.initial, url == l.proxy, key, provider, labClass(str(s["model"])), labClass(str(ent["mainModel"])))
+	state := fmt.Sprintf("changed=%t proxy_same=%t handle_same=%t provider=%t model=%s main=%s", sha256.Sum256(b) != l.initial, url == l.proxy, key, provider, labClass(str(s["model"])), labClass(str(ent["mainModel"])))
 	state += fmt.Sprintf(" provider_kind=%s compatible=%t", kind, !provider && compatible)
 	switch {
 	case !labURL.MatchString(url):

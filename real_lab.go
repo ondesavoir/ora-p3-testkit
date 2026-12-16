@@ -25,6 +25,8 @@ const labModel = "config/private-managed"
 const labAlias = "dept/managed-auto"
 
 type realLab struct {
+	cancelsSent                atomic.Int32
+	handle                     string
 	missingOnly                atomic.Bool
 	live                       bool
 	compat                     atomic.Bool
@@ -99,6 +101,8 @@ func (l *realLab) permit(b []byte) bool {
 	}
 	p := as(q["params"])
 	switch q["method"] {
+	case "session/cancel":
+		l.cancelsSent.Add(1)
 	case "session/set_model":
 		id := str(p["modelId"])
 		if !privateID(id) {
@@ -208,7 +212,7 @@ func waitPolicy(origin string, limit, interval time.Duration) bool {
 func labPolicy() bool { return waitPolicy(labOrigin, 15*time.Second, 500*time.Millisecond) }
 func runRealLab(c Config, mode string) bool {
 	failAt := func(s string) bool { fmt.Println("CLI FAIL", s); return false }
-	if mode != "strict" && mode != "replay" && mode != "route" && mode != "real-one" && mode != "usage" && mode != "real" && projectConfig(mode, "") == nil && mode != "cancel3" && mode != "cancel" {
+	if mode != "fault-cli" && mode != "strict" && mode != "replay" && mode != "route" && mode != "real-one" && mode != "usage" && mode != "real" && projectConfig(mode, "") == nil && mode != "cancel3" && mode != "cancel" {
 		return failAt("MODE")
 	}
 	if !c.AllowReal {
@@ -225,7 +229,7 @@ func runRealLab(c Config, mode string) bool {
 	l := &realLab{live: true, root: root, managed: filepath.Join(root, "data", "managed-cac")}
 	c.lab = l
 	c.desktopProbe = true
-	pkg := "ora-space.codeagent-v0.7.2-p3.1.orax"
+	pkg := "ora-space.codeagent-v0.7.2-p3.2.orax"
 	if !isFile(pkg) {
 		pkg = c.PluginPath
 	}
@@ -316,7 +320,7 @@ func runRealLab(c Config, mode string) bool {
 	if mode == "replay" || proj != nil || mode == "usage" || mode == "real-one" {
 		n = 1
 	}
-	if mode == "route" {
+	if mode == "fault-cli" || mode == "route" {
 		n = 2
 	}
 	cancels := map[string]int{"cancel": 1, "cancel3": 3}[mode]
@@ -366,6 +370,18 @@ func runRealLab(c Config, mode string) bool {
 		if cancels > 0 && strings.Contains(a.probe.text, "P3-STALE") {
 			return failAt("STALE_REPLY")
 		}
+		if mode == "fault-cli" && i == 1 {
+			fmt.Printf("FAULT_CLI cancels=%d cancelled=%t private=%t\n", l.cancelsSent.Load(), reply["stopReason"] == "cancelled", l.selected.Load())
+			if l.cancelsSent.Load() != 1 || reply["stopReason"] != "cancelled" || !l.selected.Load() {
+				return failAt("FAULT_CANCEL")
+			}
+			if t >= 0 {
+				prev = t
+			}
+			l.missingOnly.Store(true)
+			lastAck = time.Now()
+			continue
+		}
 		if after > 0 {
 			if reply["stopReason"] != "cancelled" {
 				return failAt("CANCEL")
@@ -391,7 +407,7 @@ func runRealLab(c Config, mode string) bool {
 			crashed = true
 			return replayLab(ctx, c, dir, h)
 		}
-		if mode == "real" || mode == "route" || cancels > 0 || proj != nil {
+		if mode == "fault-cli" || mode == "real" || mode == "route" || cancels > 0 || proj != nil {
 			var stats map[string]int
 			for j := 0; j < 6; j++ {
 				stats = l.snapshot(fmt.Sprintf("turn%d_received", i))

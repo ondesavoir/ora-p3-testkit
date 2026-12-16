@@ -39,7 +39,7 @@ func TestProjectVariants(t *testing.T) {
 }
 func TestMissingProviderOnly(t *testing.T) {
 	l := &realLab{live: true, managed: t.TempDir()}
-	ent := Row{"apiBaseUrl": "http://127.0.0.1:1234/v1", "mainModel": "private-managed", "apiKey": "fixture-only"}
+	ent := Row{"apiBaseUrl": "http://127.0.0.1:1234/v1", "mainModel": "private-managed", "apiKey": "12345678-abcd-4def-8abc-123456789abc"}
 	s := Row{"provider": "config", "enterprise": ent, "model": "private-managed"}
 	check := func(pin bool, want string) {
 		t.Helper()
@@ -63,7 +63,7 @@ func TestMissingProviderOnly(t *testing.T) {
 	delete(s, "provider")
 	ent["apiKey"] = "project-fixture"
 	check(false, "KEY_CHANGED")
-	ent["apiKey"] = "fixture-only"
+	ent["apiKey"] = "12345678-abcd-4def-8abc-123456789abc"
 	ent["mainModel"] = "p3-project"
 	check(false, "MODEL_CHANGED")
 	ent["mainModel"] = labModel

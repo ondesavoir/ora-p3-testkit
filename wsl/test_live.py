@@ -38,15 +38,24 @@ class TestOrigin(unittest.TestCase):
         for tls in (True,False):
             with self.subTest(tls=tls):
                 self.loopback(tls)
+        self.loopback(False,cache=True)
+        self.loopback(False,cache=True,fail=True)
 
-    def loopback(self,tls):
+    def loopback(self,tls,cache=False,fail=False):
         calls=[]
         class Handler(http.server.BaseHTTPRequestHandler):
             def log_message(self,*args):
                 pass
             def do_POST(self):
                 calls.append((self.headers.get("authorization"),json.loads(self.rfile.read(int(self.headers["Content-Length"])))))
-                body=live.Lab(True).upstream()
+                if fail:
+                    self.send_response(503)
+                    self.end_headers()
+                    return
+                fake=live.Lab(True)
+                fake.cache=cache
+                fake.calls=len(calls)
+                body=fake.upstream()
                 self.send_response(200)
                 self.send_header("Content-Type","text/event-stream")
                 self.send_header("Content-Length",str(len(body)))
@@ -61,6 +70,9 @@ class TestOrigin(unittest.TestCase):
                 threading.Thread(target=server.serve_forever,daemon=True).start()
                 self.target=live.endpoint(f"https://127.0.0.1:{server.server_port}/v1/chat/completions")
                 self.rounds=2
+                if cache:
+                    self.cache=live.CacheProbe("3",local=True)
+                    self.rounds=self.cache.limit
                 try:
                     with patch.dict(os.environ,SSL_CERT_FILE=str(live.stack.ROOT/"ca.pem")),patch("getpass.getpass",return_value="local-test-only"):
                         return super().run()
@@ -69,7 +81,17 @@ class TestOrigin(unittest.TestCase):
                     server.server_close()
         summary=io.StringIO()
         with contextlib.redirect_stdout(summary):
-            live.stack.serve(Local(False))
+            lab=Local(False)
+            if fail:
+                with self.assertRaises(RuntimeError):
+                    live.stack.serve(lab)
+                self.assertEqual(1,len(calls))
+                return
+            live.stack.serve(lab)
+            if cache:
+                self.assertEqual("HIT",lab.cache.reason)
+                self.assertEqual(2,lab.calls)
+                self.assertEqual(calls[0][1],calls[1][1])
         self.assertEqual(2,len(calls))
         self.assertTrue(all(auth=="Bearer local-test-only" and body["model"]=="fixture" and body["stream"] for auth,body in calls))
         self.assertEqual(2,summary.getvalue().count("ledger_minus_total=0"))

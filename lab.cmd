@@ -1,6 +1,9 @@
 @echo off
 setlocal
 cd /d "%~dp0"
+if /I "%~1"=="cache-check" goto cachecheck
+if /I "%~1"=="cache-http" goto cachehttp
+if /I "%~1"=="cache" goto cache
 if /I "%~1"=="live-http" goto livehttp
 if /I "%~1"=="live" goto live
 if /I "%~1"=="live-check" goto livecheck
@@ -32,8 +35,17 @@ if /I "%~1"=="start" goto start
 if /I "%~1"=="test" goto test
 if /I "%~1"=="stop" goto stop
 if /I "%~1"=="ledger" goto ledger
-echo Usage: lab.cmd live-check ^| live ^| live-http ^| desktop ^| p3 ^| setup ^| verify ^| trace ^| fault-cli ^| fault ^| no-replay ^| refuse ^| managed ^| policy ^| real-one ^| usage ^| route ^| strict ^| replay ^| real ^| project ^| project-model ^| project-url ^| project-key ^| project-all ^| cancel ^| cancel3 ^| start ^| test ^| ledger ^| stop
+echo Usage: lab.cmd cache-check ^| cache-http ^| cache ^| live-check ^| live ^| live-http ^| desktop ^| p3 ^| setup ^| verify ^| trace ^| fault-cli ^| fault ^| no-replay ^| refuse ^| managed ^| policy ^| real-one ^| usage ^| route ^| strict ^| replay ^| real ^| project ^| project-model ^| project-url ^| project-key ^| project-all ^| cancel ^| cancel3 ^| start ^| test ^| ledger ^| stop
 exit /b 2
+:cachecheck
+wsl.exe --exec python3 -B wsl/live.py --cache-self
+exit /b %errorlevel%
+:cachehttp
+wsl.exe --exec python3 -B wsl/live.py --cache-http
+exit /b %errorlevel%
+:cache
+wsl.exe --exec python3 -B wsl/live.py --cache
+exit /b %errorlevel%
 :livecheck
 wsl.exe --exec python3 -B wsl/live.py --self
 exit /b %errorlevel%
@@ -44,7 +56,7 @@ exit /b %errorlevel%
 wsl.exe --exec python3 -B wsl/live.py
 exit /b %errorlevel%
 :desktop
-echo ORA-P3/1.0.18 DESKTOP
+echo ORA-P3/1.0.19 DESKTOP
 wsl.exe --exec python3 wsl/stack.py fresh
 if errorlevel 1 goto starterror
 wsl.exe --exec python3 wsl/stack.py baseline desktop
@@ -65,7 +77,7 @@ for %%G in (managed trace fault no-replay refuse real fault-cli cancel) do (
 )
 exit /b %failed%
 :policy
-echo ORA-P3/1.0.18 POLICY
+echo ORA-P3/1.0.19 POLICY
 wsl.exe --exec python3 wsl/stack.py fresh
 if errorlevel 1 goto starterror
 wsl.exe --exec python3 wsl/stack.py policy
@@ -122,7 +134,7 @@ goto labcli
 :cancel
 set "scenario=cancel"
 :labcli
-echo ORA-P3/1.0.18 CLI %scenario%
+echo ORA-P3/1.0.19 CLI %scenario%
 wsl.exe --exec python3 wsl/stack.py fresh
 if errorlevel 1 goto starterror
 wsl.exe --exec python3 wsl/stack.py baseline %scenario%
@@ -151,7 +163,7 @@ goto mocklab
 :managed
 set "P3_MOCK_CASE=managed"
 :mocklab
-echo ORA-P3/1.0.18 MOCK %P3_MOCK_CASE%
+echo ORA-P3/1.0.19 MOCK %P3_MOCK_CASE%
 wsl.exe --exec python3 wsl/stack.py fresh
 if errorlevel 1 goto starterror
 wsl.exe --exec python3 wsl/stack.py baseline %P3_MOCK_CASE%

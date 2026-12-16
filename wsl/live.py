@@ -12,6 +12,7 @@ import time
 import warnings
 from urllib.parse import urlsplit
 
+from cache_probe import CacheProbe
 import stack
 
 SQL = """SELECT count(*),COALESCE(sum(input_tokens),0),COALESCE(sum(output_tokens),0),
@@ -73,6 +74,7 @@ def http_endpoint(value):
 class Lab:
     def __init__(self,local):
         self.local=local
+        self.cache=None
         self.confirmed_http=None
         self.lock=threading.Lock()
         self.marker=None
@@ -84,6 +86,10 @@ class Lab:
     def upstream(self):
         if self.local:
             usage={"prompt_tokens":12,"completion_tokens":5,"total_tokens":17,"cached_read_tokens":4,"completion_tokens_details":{"reasoning_tokens":2}}
+            if self.cache:
+                usage={"prompt_tokens":4150,"completion_tokens":5,"total_tokens":4155,
+                       "prompt_tokens_details":{"cached_tokens":4096 if self.calls==2 else 0},
+                       "completion_tokens_details":{"reasoning_tokens":2}}
             return ('data: '+json.dumps({"id":"p3","model":"p3-local","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"content":"OK"},"finish_reason":None}]})+'\n\ndata: '+json.dumps({"id":"p3","model":"p3-local","object":"chat.completion.chunk","choices":[{"index":0,"delta":{},"finish_reason":"stop"}],"usage":usage})+'\n\ndata: [DONE]\n\n').encode()
         u=self.target
         if u.scheme=="https":
@@ -146,10 +152,18 @@ class Lab:
             self.key=getpass.getpass("Approved department TEST Bearer key (hidden, without Bearer): ")
             if not self.key or any(ord(c)<33 or ord(c)>126 for c in self.key):
                 raise ValueError("key")
-        print("ORA-P3/1.0.18 "+("LOCAL_FIXTURE" if self.local else "LIVE_USAGE"),flush=True)
+        label="LOCAL_FIXTURE" if self.local else "LIVE_USAGE"
+        if self.cache:
+            label="CACHE_FIXTURE" if self.local else "CACHE_LIVE"
+        print("ORA-P3/1.0.19 "+label,flush=True)
         for i in range(1,self.rounds+1):
-            prefix=("Context for a cache test only. "*180 if self.rounds==2 else "")
-            self.payload={"model":self.model,"messages":[{"role":"user","content":prefix+"Calculate 137 times 29. Only return the number."}],"stream":True,"stream_options":{"include_usage":True},"max_tokens":128}
+            if self.cache:
+                self.payload=self.cache.prepare(self.model)
+                if self.payload is None:
+                    break
+            else:
+                prefix=("Context for a cache test only. "*180 if self.rounds==2 else "")
+                self.payload={"model":self.model,"messages":[{"role":"user","content":prefix+"Calculate 137 times 29. Only return the number."}],"stream":True,"stream_options":{"include_usage":True},"max_tokens":128}
             before=totals()
             self.status="UNREACHED"
             self.marker=secrets.token_hex(24)
@@ -170,6 +184,8 @@ class Lab:
                 time.sleep(.1)
             print(f"ROUND {i} stream=1 done={int(self.done)}")
             report(self.usage,delta)
+            if self.cache and not self.cache.observe(self.usage,delta,self.done):
+                break
             if not self.done or not self.usage or delta[0]!=1 or delta[-1]:
                 print("CHECK INCOMPLETE_SAMPLE")
                 break
@@ -177,15 +193,18 @@ class Lab:
 
 def main():
     warnings.simplefilter("error",getpass.GetPassWarning)
-    lab=Lab(sys.argv[1:]==["--self"])
+    lab=Lab(sys.argv[1:] in (["--self"],["--cache-self"]))
+    if sys.argv[1:]==["--cache-self"]:
+        lab.cache=CacheProbe("3",local=True)
+        lab.rounds=lab.cache.limit
     try:
         if os.getuid()==0 or stack.running() or (stack.PG/"postmaster.pid").exists():
             raise RuntimeError("lab unavailable")
         if not lab.local:
-            if sys.argv[1:] not in ([],["--http"]) or not sys.stdin.isatty():
+            if sys.argv[1:] not in ([],["--http"],["--cache-http"],["--cache"]) or not sys.stdin.isatty():
                 print("LIVE FAIL INTERACTIVE_WSL_REQUIRED")
                 return 1
-            if sys.argv[1:]==["--http"]:
+            if sys.argv[1:] in (["--http"],["--cache-http"]):
                 lab.target=http_endpoint(input("Approved HTTP apiBaseUrl (http://IPv4:port/v1): ").strip())
                 print("Target:",lab.target.geturl())
                 print("HTTP sends the Bearer key and data in cleartext. No server authentication.")
@@ -198,21 +217,38 @@ def main():
             lab.model=input("Department API model ID: ").strip()
             if not lab.model:
                 return 1
-            print("1 = one short request. 2 = repeat a synthetic long prompt twice. May incur charges.")
-            choice=input("Confirm approved destination and count (1/2, Enter to cancel): ").strip()
-            if choice not in ("1","2"):
-                print("CANCELLED")
-                return 1
-            lab.rounds=int(choice)
+            if sys.argv[1:] in (["--cache"],["--cache-http"]):
+                print("Potential cost. Stop on reported hit. max_tokens=64 per request.")
+                print("1: 2 x ~4K (5s) / budget 9500")
+                print("2: plan 1 + changed suffix at 30s / 3 calls / budget 14000")
+                print("3: plan 2 + 2 x ~8K / 5 calls / budget 32000")
+                print("Estimates only. A request can exceed the budget. No retries.")
+                choice=input("Approve plan (1 recommended, Enter cancels): ").strip()
+                if choice not in ("1","2","3"):
+                    print("CANCELLED")
+                    return 1
+                lab.cache=CacheProbe(choice)
+                lab.rounds=lab.cache.limit
+            else:
+                print("1 = one short request. 2 = repeat a synthetic long prompt twice. May incur charges.")
+                choice=input("Confirm approved destination and count (1/2, Enter to cancel): ").strip()
+                if choice not in ("1","2"):
+                    print("CANCELLED")
+                    return 1
+                lab.rounds=int(choice)
         if not stack.serve(lab):
             raise RuntimeError("stopped")
         print("STOP PASS")
         return 0
     except (Exception,KeyboardInterrupt) as e:
+        if lab.cache:
+            lab.cache.reason="ERROR"
         print("LIVE FAIL",type(e).__name__,lab.status,"calls="+str(lab.calls))
         return 1
     finally:
         lab.key=""
+        if lab.cache:
+            lab.cache.summary(lab.calls)
         print("END")
 
 if __name__=="__main__":

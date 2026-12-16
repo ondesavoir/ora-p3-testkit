@@ -2,6 +2,24 @@
 
 在 Windows 上观察真实 CodeAgent ACP，在 WSL 里验证部门网关与 PostgreSQL。控制台内嵌在程序中，无需安装浏览器扩展或使用外部 Agent。向外反馈时只复制经批准的诊断文本。仓库未包含任何公司模型凭据、公司程序或网关源码。
 
+## v1.0.19 真实上游缓存专项
+
+在 Windows 仓库目录运行 `git pull --ff-only`。沿用已完成 setup 的默认 WSL。先执行 `.\lab.cmd cache-check`，该命令仅使用合成响应，不消耗真实额度。模拟第二次命中 4096，预期净输入 54、总输入 4150，CACHE_END reason=HIT calls=2。
+
+真实测试使用 `.\lab.cmd cache`（HTTPS）或 `.\lab.cmd cache-http`（显式选择明文 HTTP）。对应 WSL 命令为 `python3 -B wsl/live.py --cache` 或 `python3 -B wsl/live.py --cache-http`。目标和认证要求沿用下方 v1.0.18，HTTP 仅限已批准的网络和短期测试 Key。不会自动从 config.json 或个人配置读取凭据。真实测试会消耗额度。
+
+每次只选一个档位，回车取消。每次运行预算独立，重复启动会重新计数并生成新的测试前缀。建议先选 1，未命中后先分析报告，避免逐档重复消耗。
+
+| 选择 | 同一轮实验内的发送顺序 | 最多请求 | 预估预算 Token |
+| --- | --- | ---: | ---: |
+| 1 | 约 4K 输入，5 秒后原样重复 | 2 | 9500 |
+| 2 | 包含 1，第二次完成后再等 30 秒，仅改变结尾 | 3 | 14000 |
+| 3 | 包含 2，追加约 8K 的另一前缀，5 秒后原样重复 | 5 | 32000 |
+
+每次请求指定 max_tokens=64。按历史样本估算输入长度，后续结合已返回用量并预留余量，预计超预算不再发送。请求数受硬限制；输入实际分词、服务端隐藏提示、输出限额执行和供应商计价可能不同，预算不是硬扣费上限。需要硬限额请在上游配置。发生异常不自动重试。
+
+CACHE_END 中 calls 为尝试次数，known 为收到有效总量的次数，accounted 为已知请求的保守累计，不能代表实际费用。HIT 表示发现非零读取且账本算术匹配。NO_HIT_REPORTED 只表示样本未报告命中。BUDGET、INCOMPLETE、NO_CACHE_FIELDS、CHECK_MAPPING、CHECK_EXTRA_CACHE、ERROR 均会提前停止。NUMERIC 展示经过字段名筛选的 usage 数值，排除文本、原始响应及敏感字段。只复制 ORA-P3 到 END。缓存命中对账仍需结合内部供应商口径。
+
 ## v1.0.18 可选的 HTTP 测试入口
 
 默认命令 live 仍要求 HTTPS。仅在部门明确允许明文 HTTP、确认 WSL 实际路由至正确的部门服务、并有短期测试 Key 时使用 `.\lab.cmd live-http`。HTTP 不加密请求、回复或 Bearer 凭据，也无法验证对端身份。不要使用日常账号密钥。WSL 的等效命令为 `python3 -B wsl/live.py --http`。

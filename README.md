@@ -2,6 +2,24 @@
 
 在 Windows 上观察真实 CodeAgent ACP，在 WSL 里验证部门网关与 PostgreSQL。控制台内嵌在程序中，无需安装浏览器扩展或使用外部 Agent。向外反馈时只复制经批准的诊断文本。仓库未包含任何公司模型凭据、公司程序或网关源码。
 
+## v1.0.11 真实 CLI 接本机模拟私有模型
+
+已完成 v1.0.10 的 setup 和 verify 时，无需重建网关。先退出旧联调台，在 Windows 仓库目录执行 `git pull --ff-only`。使用默认 WSL 发行版。保留原先的 config.json，确认 allowReal 为 true、cli 指向获准的 Windows CodeAgent、deno 指向 Deno 2。根目录优先使用已解密的 ora-space.codeagent-v0.7.2-p3.1.orax，否则读取 pluginPath。只支持此前验证的主程序哈希。
+
+在 PowerShell 中逐项运行。先确认 real 能启动并得到三次正确回复，再跑后两项。每项自行启停网关，禁止并行，异常中断可运行 `.\lab.cmd stop`。
+
+```powershell
+.\lab.cmd real
+.\lab.cmd project
+.\lab.cmd cancel
+```
+
+- real 由轻量宿主启动真实插件和 CLI，在同一会话验证两种切模请求被拒、三轮固定 OK 回复和累计用量。每次模拟响应 17 Token，主请求的 ACP 参考值为 17、34、51。额外辅助请求可造成网关与插件账本差值。只核对合成用量。
+- project 在临时项目放入 .cac/settings.json，指向第二个本机模拟服务。project_seen 表示曾观察到项目模型，project_hits 表示该服务收到生成请求。blocked=true 表示测试宿主拒绝了未确认的路由，不能据此判定插件独立通过。实验结束删除临时目录。
+- cancel 在 WSL 入口将第一个带工具定义的请求延迟 5 秒，宿主发提示后 2.5 秒发送取消，收到取消确认后立即重发。如果 delayed=0，该次未覆盖预设延迟。closed 表示等待期间观察到连接关闭，pending 为采样时入口未完成数。以上指标不能证明 CLI 内部资源全部释放。原插件包未包含 #1980 修复。
+- acp=-1 表示没有可读取的总量。HTTP tools/plain 仅按请求是否带工具定义分类。gap 为私有网关减插件私有用量。gateway_missing 和 plugin_missing 分开报告。取消轮无用量时可能出现 CHECK。请复制每段 ORA-P3 到 END 的文本，保留 CHECK 和 FAIL。
+- 实验仅用临时用户目录、虚构企业 Key、本机策略和模拟私有上游。无需修改 Desktop、个人配置或设置策略变量。不会主动发起 W3 推理。CLI 仅接收筛选后的环境，本机以外代理指向不可用端口。外部程序可能忽略代理，未实施操作系统级断网。只在获准的测试环境使用。若出现登录提示请停止，不要输入真实凭据。故障切换到真实公司模型、长时间残留和真实费用需另验。
+
 ## v1.0.10 独立网关与托管插件
 
 先阅读 [WSL 实验步骤](wsl/README.md)。依次运行 `.\lab.cmd setup`、`.\lab.cmd verify`、`.\lab.cmd managed`。这三步不使用 config.json，不启动 Desktop 或真实 CLI。模拟身份和上游仅用于隔离测试。

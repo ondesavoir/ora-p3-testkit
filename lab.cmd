@@ -1,6 +1,9 @@
 @echo off
 setlocal
 cd /d "%~dp0"
+if /I "%~1"=="real" goto real
+if /I "%~1"=="project" goto project
+if /I "%~1"=="cancel" goto cancel
 if /I "%~1"=="managed" goto managed
 if /I "%~1"=="setup" goto setup
 if /I "%~1"=="verify" goto verify
@@ -8,10 +11,33 @@ if /I "%~1"=="start" goto start
 if /I "%~1"=="test" goto test
 if /I "%~1"=="stop" goto stop
 if /I "%~1"=="ledger" goto ledger
-echo Usage: lab.cmd setup ^| verify ^| managed ^| start ^| test ^| ledger ^| stop
+echo Usage: lab.cmd setup ^| verify ^| managed ^| real ^| project ^| cancel ^| start ^| test ^| ledger ^| stop
 exit /b 2
+:real
+set "scenario=real"
+goto labcli
+:project
+set "scenario=project"
+goto labcli
+:cancel
+set "scenario=cancel"
+:labcli
+echo ORA-P3/1.0.11 CLI %scenario%
+wsl.exe --exec python3 wsl/stack.py fresh
+if errorlevel 1 goto starterror
+wsl.exe --exec python3 wsl/stack.py baseline %scenario%
+if errorlevel 1 goto managederror
+ora-p3.exe --lab-cli %scenario%
+set "clirc=%errorlevel%"
+wsl.exe --exec python3 wsl/stack.py inspect %scenario%
+if errorlevel 1 goto managederror
+if not "%clirc%"=="0" goto managederror
+call :stop
+if errorlevel 1 goto starterror
+echo END
+exit /b 0
 :managed
-echo ORA-P3/1.0.10 MANAGED
+echo ORA-P3/1.0.11 MANAGED
 wsl.exe --exec python3 wsl/stack.py fresh
 if errorlevel 1 goto starterror
 wsl.exe --exec python3 wsl/stack.py baseline

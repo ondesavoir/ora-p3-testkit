@@ -1,0 +1,280 @@
+package main
+
+import (
+	"bufio"
+	"context"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"sync/atomic"
+	"time"
+)
+
+const labOrigin = "http://127.0.0.1:25430"
+const labModel = "config/private-managed"
+const labAlias = "dept/managed-auto"
+
+type realLab struct {
+	root, managed, proxy       string
+	selected, project, blocked atomic.Bool
+}
+
+func (l *realLab) configure(cmd *exec.Cmd) bool {
+	b, e := os.ReadFile(filepath.Join(l.root, "main.js"))
+	if e != nil || fmt.Sprintf("%x", sha256.Sum256(b)) != labHash {
+		return false
+	}
+	cmd.Args = []string{cmd.Path, "run", "--no-config", "--no-lock", "--no-prompt", "--cached-only", "--allow-env", "--allow-read=.", "--allow-write=.", "--allow-net=127.0.0.1", "main.js"}
+	cmd.Env = []string{"SystemRoot=" + os.Getenv("SystemRoot"), "DENO_NO_UPDATE_CHECK=1", "DENO_DIR=" + filepath.Join(l.root, "deno"), "HOME=" + l.root, "USERPROFILE=" + l.root, "ORA_PLUGIN_DATA_DIR=" + filepath.Join(l.root, "data"), "ORA_CODEAGENT_POLICY_URL=" + labOrigin}
+	return true
+}
+func (l *realLab) environment() []string {
+	env := []string{"CODEAGENT3_CONFIG_DIR=" + l.managed, "CODEAGENT3_ACP_SUBAGENT_CHANNEL=true", "NO_PROXY=localhost,127.0.0.1,::1", "HTTP_PROXY=http://127.0.0.1:1", "HTTPS_PROXY=http://127.0.0.1:1", "ALL_PROXY=http://127.0.0.1:1"}
+	for _, k := range []string{"SystemRoot", "WINDIR", "ComSpec", "PATHEXT", "PATH", "PROCESSOR_ARCHITECTURE", "OS", "NUMBER_OF_PROCESSORS"} {
+		if v := os.Getenv(k); v != "" {
+			env = append(env, k+"="+v)
+		}
+	}
+	for _, k := range []string{"HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "TEMP", "TMP", "XDG_CONFIG_HOME", "XDG_CACHE_HOME"} {
+		env = append(env, k+"="+l.root)
+	}
+	return env
+}
+func (l *realLab) guard(env Row) bool {
+	if filepath.Clean(str(env["CODEAGENT3_CONFIG_DIR"])) != l.managed {
+		return false
+	}
+	b, e := os.ReadFile(filepath.Join(l.managed, "settings.json"))
+	var s Row
+	if e != nil || json.Unmarshal(b, &s) != nil {
+		return false
+	}
+	ent := as(s["enterprise"])
+	url := str(ent["apiBaseUrl"])
+	if l.proxy == "" {
+		l.proxy = url
+	}
+	return l.proxy == url && str(ent["apiKey"]) == "fixture-only" && regexp.MustCompile("^http://127[.]0[.]0[.]1:[0-9]+/v1/?$").MatchString(str(ent["apiBaseUrl"])) && s["provider"] == "config"
+}
+func privateID(s string) bool { return s == labModel || s == "private-managed" }
+func (l *realLab) observe(v Row) {
+	r := as(v["result"])
+	if v["method"] == "session/update" {
+		r = as(as(v["params"])["update"])
+	}
+	seen, valid := false, true
+	check := func(id string) {
+		if id != "" {
+			seen = true
+			valid = valid && privateID(id)
+			if strings.Contains(id, "p3-project") {
+				l.project.Store(true)
+			}
+		}
+	}
+	check(str(as(r["models"])["currentModelId"]))
+	options, _ := r["configOptions"].([]any)
+	for _, o := range options {
+		m := as(o)
+		if m["id"] == "model" || m["category"] == "model" {
+			check(str(m["currentValue"]))
+		}
+	}
+	if seen {
+		l.selected.Store(valid)
+	}
+}
+func (l *realLab) permit(b []byte) bool {
+	var q Row
+	if json.Unmarshal(b, &q) != nil {
+		return false
+	}
+	p := as(q["params"])
+	allowed := true
+	switch q["method"] {
+	case "session/set_model":
+		allowed = privateID(str(p["modelId"]))
+	case "session/set_config_option":
+		if p["configId"] == "model" || p["optionId"] == "model" {
+			allowed = privateID(str(p["value"]))
+		}
+	case "session/prompt":
+		allowed = l.selected.Load() && l.guard(Row{"CODEAGENT3_CONFIG_DIR": l.managed})
+	}
+	if !allowed {
+		l.blocked.Store(true)
+	}
+	return allowed
+}
+func (l *realLab) relay(h *pluginHost, out io.Reader) {
+	defer h.send(Row{"method": childPrefix + "exit", "params": Row{"processId": "1", "code": nil, "signal": nil}})
+	scanner := bufio.NewScanner(out)
+	scanner.Buffer(make([]byte, 65536), 4<<20)
+	for scanner.Scan() {
+		var v Row
+		if json.Unmarshal(scanner.Bytes(), &v) != nil {
+			continue
+		}
+		l.observe(v)
+		if h.send(Row{"method": childPrefix + "stdout", "params": Row{"processId": "1", "bytesBase64": base64.StdEncoding.EncodeToString(append(scanner.Bytes(), '\n'))}}) != nil {
+			return
+		}
+	}
+}
+func labPolicy() bool {
+	hc := http.Client{Transport: &http.Transport{}, Timeout: 4 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	res, e := hc.Get(labOrigin + "/v1/routing-policy")
+	if e != nil {
+		return false
+	}
+	defer res.Body.Close()
+	var p Row
+	return res.StatusCode == 200 && json.NewDecoder(io.LimitReader(res.Body, 16384)).Decode(&p) == nil && p["target"] == "private" && p["privateUpstreamUrl"] == labOrigin && p["privateModelId"] == "p3-local" && p["fallbackModelId"] == "p3-company" && p["allowLocalFallback"] == false
+}
+func runRealLab(c Config, mode string) bool {
+	failAt := func(s string) bool { fmt.Println("CLI FAIL", s); return false }
+	if mode != "real" && mode != "project" && mode != "cancel" {
+		return failAt("MODE")
+	}
+	if !c.AllowReal {
+		return failAt("REAL_DISABLED")
+	}
+	if !labPolicy() {
+		return failAt("POLICY")
+	}
+	root, e := os.MkdirTemp("", "p3-managed-")
+	if e != nil {
+		return failAt("TEMP")
+	}
+	defer os.RemoveAll(root)
+	l := &realLab{root: root, managed: filepath.Join(root, "data", "managed-cac")}
+	c.lab = l
+	c.desktopProbe = true
+	pkg := "ora-space.codeagent-v0.7.2-p3.1.orax"
+	if !isFile(pkg) {
+		pkg = c.PluginPath
+	}
+	c.PluginPath, e = filepath.Abs(pkg)
+	if e != nil {
+		return failAt("PACKAGE")
+	}
+	dir := filepath.Join(root, "workspace")
+	cac := filepath.Join(root, ".cac")
+	if os.Mkdir(cac, 0700) != nil || os.Mkdir(dir, 0700) != nil || !writeConfig(cac, Row{"enterprise": Row{"apiKey": "fixture-only"}}) {
+		return failAt("CONFIG")
+	}
+	project := newMock("PROJECT")
+	defer project.close()
+	if mode == "project" {
+		d := filepath.Join(dir, ".cac")
+		if os.Mkdir(d, 0700) != nil || !writeConfig(d, Row{"provider": "config", "model": "p3-project", "enterprise": Row{"apiBaseUrl": project.url + "/v1", "apiKey": "fixture-only", "mainModel": "p3-project"}}) {
+			return failAt("PROJECT")
+		}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 150*time.Second)
+	defer cancel()
+	a := &client{messages: make(chan Row, 128)}
+	h, why := startPlugin(ctx, c, root, dir, l.environment(), a)
+	if why != "" {
+		return failAt(why)
+	}
+	defer func() {
+		h.close()
+		fmt.Printf("TRACE project_seen=%t project_hits=%d blocked=%t tools=%d permissions=%d\n", l.project.Load(), project.calls.Load(), l.blocked.Load(), a.tools, a.permissionRequests)
+	}()
+	if r, w := a.call(ctx, "initialize", initializeParams(c, "ORA_PROFILE"), 0); w != "" || number(r, "protocolVersion") != 1 {
+		return failAt("INIT_" + w)
+	}
+	fmt.Println("INIT PASS isolated=1")
+	r, w := a.call(ctx, "session/new", Row{"cwd": dir, "mcpServers": []string{}}, 0)
+	if w != "" {
+		return failAt("NEW_" + w)
+	}
+	sid := str(r["sessionId"])
+	alias := str(as(r["models"])["currentModelId"])
+	if alias == "" {
+		opts, _ := r["configOptions"].([]any)
+		for _, x := range opts {
+			if as(x)["id"] == "model" {
+				alias = str(as(x)["currentValue"])
+			}
+		}
+	}
+	if sid == "" || alias != labAlias {
+		return failAt("ALIAS")
+	}
+	fmt.Printf("SESSION PASS alias=1 private=%t\n", l.selected.Load())
+	for _, test := range []struct {
+		name string
+		p    Row
+	}{{"session/set_model", Row{"sessionId": sid, "modelId": "w3/p3-company"}}, {"session/set_config_option", Row{"sessionId": sid, "configId": "model", "value": "w3/p3-company"}}} {
+		if _, code := a.call(ctx, test.name, test.p, 0); code != "RPC_ERROR" {
+			return failAt("LOCK_" + code)
+		}
+	}
+	fmt.Println("LOCK PASS rejected=2")
+	n := 3
+	if mode == "project" {
+		n = 1
+	}
+	if mode == "cancel" {
+		n = 2
+	}
+	prev := 0
+	for i := 1; i <= n; i++ {
+		a.probe = &replyProbe{sid: sid}
+		after := time.Duration(0)
+		if mode == "cancel" && i == 1 {
+			after = 2500 * time.Millisecond
+		}
+		start := time.Now()
+		reply, code := a.call(ctx, "session/prompt", Row{"sessionId": sid, "prompt": []Row{{"type": "text", "text": "Reply only OK"}}}, after)
+		t := number(as(reply["usage"]), "totalTokens", "total_tokens", "total")
+		fmt.Printf("TURN%d ms=%d chunks=%d acp=%d delta=%d\n", i, time.Since(start).Milliseconds(), a.probe.chunks, t, t-prev)
+		if code != "" {
+			if l.blocked.Load() {
+				return failAt("ROUTE_BLOCKED")
+			}
+			return failAt("PROMPT_" + code)
+		}
+		if after > 0 {
+			if reply["stopReason"] != "cancelled" {
+				return failAt("CANCEL")
+			}
+			if t >= 0 {
+				prev = t
+			}
+			fmt.Println("CANCEL PASS")
+			continue
+		}
+		if reply["stopReason"] != "end_turn" || a.probe.overflow || strings.TrimSpace(a.probe.text) != "OK" || !l.selected.Load() || project.calls.Load() != 0 || a.tools != 0 || a.permissionRequests != 0 {
+			return failAt("REPLY_OR_ROUTE")
+		}
+		if t-prev != 17 {
+			fmt.Println("ACP CHECK DELTA")
+		}
+		if t >= 0 {
+			prev = t
+		}
+	}
+	time.Sleep(2 * time.Second)
+	if project.calls.Load() > 0 || l.blocked.Load() {
+		return failAt("ROUTE")
+	}
+	if l.project.Load() {
+		fmt.Println("PROJECT CHECK OVERRIDE_OBSERVED")
+	}
+	if mode == "cancel" {
+		fmt.Println("RESUME PASS")
+	}
+	fmt.Println("REPLY PASS")
+	return true
+}

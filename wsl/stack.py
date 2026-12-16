@@ -50,7 +50,7 @@ def pg(action):
     elif (PG/"postmaster.pid").exists():
         call(pg_bin("pg_ctl"),"-D",str(PG),"-w","-m","fast","stop")
 
-def ledger():
+def ledger(detail=False):
     # Only five aggregate numbers ever go to the Windows process.
     sql = """SELECT
       COALESCE(SUM(total_tokens) FILTER (WHERE NOT is_probe AND source='gateway' AND provider_bucket='private'),0),
@@ -58,6 +58,11 @@ def ledger():
       COALESCE(SUM(total_tokens) FILTER (WHERE NOT is_probe AND source='plugin' AND provider_bucket='company'),0),
       COUNT(*) FILTER (WHERE is_probe), COUNT(*) FILTER (WHERE NOT is_probe AND usage_missing)
       FROM token_usage_ledger"""
+    if detail:
+        sql=sql.replace("FROM token_usage_ledger", """
+        , COUNT(*) FILTER (WHERE NOT is_probe AND usage_missing AND source='gateway')
+        , COUNT(*) FILTER (WHERE NOT is_probe AND usage_missing AND source='plugin')
+        FROM token_usage_ledger""")
     if shutil.which("psql"):
         text=sp.check_output(["psql","-XAt","-F"," ",PGARGS,"-c",sql],timeout=5).decode()
         values=list(map(int,text.split()))
@@ -75,10 +80,14 @@ def ledger():
         result=fn("PQexec",ptr,ptr,string)(db,sql.encode())
         if not result or fn("PQresultStatus",num,ptr)(result)!=2:
             raise RuntimeError("LEDGER_UNAVAILABLE")
-        values=[int(fn("PQgetvalue",string,ptr,num,num)(result,0,i)) for i in range(5)]
+        values=[int(fn("PQgetvalue",string,ptr,num,num)(result,0,i)) for i in range(7 if detail else 5)]
         fn("PQclear",None,ptr)(result)
         fn("PQfinish",None,ptr)(db)
     return values
+
+def record(name):
+    with open("requests.log","a") as out:
+        print(name, file=out)
 
 class Handler(http.server.BaseHTTPRequestHandler):
     def log_message(self,*args):
@@ -108,6 +117,23 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if self.path not in ["/v1/routing-policy","/v1/chat/completions","/v1/telemetry/usage","/v1/telemetry/event","/v1/models"]:
             return self.answer(404,b"{}")
         # Fixed synthetic identity. Do not carry client headers or credentials upstream.
+        tracked = self.path == "/v1/chat/completions" and self.command=="POST"
+        if tracked:
+            kind = "tools" if json.loads(data).get("tools") else "plain"
+            record(kind)
+            if kind=="tools" and Path("delay").exists():
+                try:
+                    Path("delay").unlink()
+                except FileNotFoundError:
+                    pass
+                else:
+                    record("delayed")
+                    time.sleep(5)
+                    # A cancelled request must not be submitted after the wait.
+                    import select, socket
+                    if select.select([self.connection],[],[],0)[0] and not self.connection.recv(1,socket.MSG_PEEK):
+                        record("closed")
+                        return
         conn=http.client.HTTPSConnection(ADDR,25433,context=self.server.tls,timeout=30)
         try:
             conn.request(self.command,self.path,data,{"Content-Type":"application/json","Authorization":"Bearer fixture","X-Agent-User-Account":"test-a","X-Agent-User-Department":"lab"})
@@ -115,6 +141,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.answer(r.status,r.read(4<<20),r.getheader("Content-Type","application/json"))
         finally:
             conn.close()
+            if tracked:
+                record("finished")
 
 def certificates():
     call("openssl","req","-x509","-newkey","rsa:2048","-nodes","-days","2","-keyout","ca.key","-out","ca.pem","-subj","/CN=OraLocalP3","-addext","basicConstraints=critical,CA:TRUE","-addext","keyUsage=critical,keyCertSign,cRLSign")
@@ -139,6 +167,8 @@ def serve():
         if any(spool.iterdir()):
             raise RuntimeError("SPOOL_MARKER_MISSING")
         marker.touch(exist_ok=False)
+    Path("delay").unlink(missing_ok=True)
+    Path("requests.log").write_text("")
     certificates()
     context=ssl.create_default_context(cafile="ca.pem")
     context.load_cert_chain("client.pem","client.key")
@@ -262,7 +292,36 @@ if __name__=="__main__":
     elif op=="baseline":
         if not running():
             raise SystemExit("START FAIL")
-        Path("baseline.json").write_text(json.dumps([running(),ledger()]))
+        Path("baseline.json").write_text(json.dumps([running(),ledger(detail=True)]))
+        if sys.argv[2:]==["cancel"]:
+            Path("delay").touch()
+    elif op=="inspect":
+        pid,before=json.loads(Path("baseline.json").read_text())
+        if not pid or running()!=pid:
+            raise SystemExit("SESSION FAIL")
+        mode=sys.argv[2]
+        expected={"real":51,"project":17,"cancel":17}[mode]
+        if mode=="cancel":
+            time.sleep(5)
+        for _ in range(20):
+            g,p,c,_,m,gm,pm=[a-b for a,b in zip(ledger(detail=True),before)]
+            if g>=expected and p>=expected:
+                break
+            time.sleep(.2)
+        events=Path("requests.log").read_text().splitlines()
+        tools,plain,delayed,closed,finished=[events.count(k) for k in ("tools","plain","delayed","closed","finished")]
+        print(f"HTTP tools={tools} plain={plain} delayed={delayed} closed={closed} pending={tools+plain-closed-finished}")
+        print(f"DELTA gateway_private={g} plugin_private={p} plugin_company={c} missing={m} gateway_missing={gm} plugin_missing={pm} gap={g-p}")
+        if not tools+plain and not (g or p or c or m):
+            raise SystemExit("LEDGER CHECK NO_REQUEST")
+        if c or gm or (m and mode!="cancel") or g<expected or not tools+plain:
+            raise SystemExit("LEDGER FAIL")
+        if mode=="cancel" and not delayed:
+            print("CANCEL CHECK DELAY_NOT_HIT")
+        if m or g!=expected or p!=expected or tools+plain!=closed+finished or (mode=="cancel" and not closed):
+            print("LEDGER CHECK COMPARE_REQUESTS")
+        else:
+            print("LEDGER PASS selected="+str(g))
     elif op=="reconcile":
         pid,before=json.loads(Path("baseline.json").read_text())
         if not pid or running()!=pid:

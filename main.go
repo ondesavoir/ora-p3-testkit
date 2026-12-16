@@ -22,7 +22,7 @@ import (
 	"time"
 )
 
-const version = "1.0.10"
+const version = "1.0.11"
 
 //go:embed index.html
 var page string
@@ -31,6 +31,7 @@ var page string
 var defaults []byte
 
 type Config struct {
+	lab                                                          *realLab
 	DesktopVersion                                               string
 	local                                                        *localLog
 	desktopProbe                                                 bool
@@ -105,6 +106,12 @@ func main() {
 		return
 	}
 	c := load()
+	if len(os.Args) == 3 && os.Args[1] == "--lab-cli" {
+		if !runRealLab(c, os.Args[2]) {
+			os.Exit(1)
+		}
+		return
+	}
 	if len(os.Args) > 1 && os.Args[1] != "--no-browser" {
 		if os.Args[1] == "--self-test" {
 			r := run(context.Background(), c, "SELF")

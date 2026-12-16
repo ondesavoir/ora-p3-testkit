@@ -199,8 +199,11 @@ func (h *pluginHost) spawn(p Row) (Row, string) {
 	if len(args) != 5 || args[0] != "acp" || args[1] != "--appId" || args[3] != "--apiKey" || str(args[2]) == "" || str(args[4]) == "" {
 		return nil, "PLUGIN_HANDSHAKE"
 	}
-	if as(p["env"])["CODEAGENT3_ACP_SUBAGENT_CHANNEL"] != "true" || as(p["env"])["CODEAGENT3_CONFIG_DIR"] != nil {
+	if as(p["env"])["CODEAGENT3_ACP_SUBAGENT_CHANNEL"] != "true" || (h.config.lab == nil && as(p["env"])["CODEAGENT3_CONFIG_DIR"] != nil) {
 		return nil, "PLUGIN_ENV"
+	}
+	if lab := h.config.lab; lab != nil && !lab.guard(as(p["env"])) {
+		return nil, "CONFIG_GUARD"
 	}
 	path, e := cliPath(h.config)
 	if e != nil {
@@ -229,6 +232,10 @@ func (h *pluginHost) spawn(p Row) (Row, string) {
 	h.child = cmd
 	h.pipe = in
 	go func() {
+		if lab := h.config.lab; lab != nil {
+			lab.relay(h, out)
+			return
+		}
 		buf := make([]byte, 32768)
 		for {
 			n, e := out.Read(buf)
@@ -257,6 +264,9 @@ func (h *pluginHost) dispatch(method string, p Row) (Row, string) {
 		b, e := base64.StdEncoding.DecodeString(str(p["bytesBase64"]))
 		if e != nil {
 			return nil, "PLUGIN_FRAME"
+		}
+		if lab := h.config.lab; lab != nil && !lab.permit(b) {
+			return nil, "ROUTE_BLOCKED"
 		}
 		if _, e = h.pipe.Write(b); e != nil {
 			return nil, "CLI_PIPE"
@@ -361,6 +371,10 @@ func startPlugin(ctx context.Context, c Config, root, cwd string, env []string, 
 		if s := os.Getenv(k); s != "" {
 			cmd.Env = append(cmd.Env, k+"="+s)
 		}
+	}
+	if c.lab != nil && !c.lab.configure(cmd) {
+		cancel()
+		return nil, "LAB_BUNDLE"
 	}
 	in, e := cmd.StdinPipe()
 	if e != nil {

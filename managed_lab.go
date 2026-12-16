@@ -14,6 +14,8 @@ import (
 //go:embed wsl/managed.mjs
 var managedHarness []byte
 
+const labHash = "5d7641552b8fa456d3631359d89b3ffa17d918d2ed30f2988814e022d3cd8199"
+
 func managedLab(pkg string) bool {
 	deno, err := exec.LookPath("deno")
 	if err != nil {
@@ -35,7 +37,7 @@ func managedLab(pkg string) bool {
 		return false
 	}
 	b, err := os.ReadFile(filepath.Join(root, "main.js"))
-	if err != nil || fmt.Sprintf("%x", sha256.Sum256(b)) != "5d7641552b8fa456d3631359d89b3ffa17d918d2ed30f2988814e022d3cd8199" {
+	if err != nil || fmt.Sprintf("%x", sha256.Sum256(b)) != labHash {
 		fmt.Println("PACKAGE FAIL BUNDLE_MISMATCH")
 		return false
 	}

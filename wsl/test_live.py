@@ -17,6 +17,17 @@ class TestOrigin(unittest.TestCase):
             with self.assertRaises(ValueError):
                 live.endpoint(bad)
 
+    def test_http_opt_in(self):
+        base="http://127.0.0.1:8443/v1"
+        self.assertEqual(live.http_endpoint(base).path,"/v1/chat/completions")
+        for bad in (base+"?q=1",base+"#x",base+"/other","http://host:123/v1",base.replace("127","user@127"),"http://169.254.1.1:123/v1"):
+            with self.assertRaises(ValueError):
+                live.http_endpoint(bad)
+        lab=live.Lab(False)
+        lab.target=live.http_endpoint(base)
+        with self.assertRaises(ValueError):
+            lab.upstream()
+
     def test_fields(self):
         self.assertEqual(-1,live.number({"v":True},"v"))
         self.assertEqual(-1,live.number({"v":"5"},"v"))
@@ -24,6 +35,11 @@ class TestOrigin(unittest.TestCase):
 
     @unittest.skipUnless(os.environ.get("P3_TEST_LOCAL_TLS")=="1","requires a stopped local lab with test certificates")
     def test_loopback(self):
+        for tls in (True,False):
+            with self.subTest(tls=tls):
+                self.loopback(tls)
+
+    def loopback(self,tls):
         calls=[]
         class Handler(http.server.BaseHTTPRequestHandler):
             def log_message(self,*args):

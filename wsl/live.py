@@ -1,5 +1,6 @@
 """One-shot WSL gateway usage check. Credentials stay in this foreground process."""
 import getpass
+import ipaddress
 import http.client
 import json
 import os
@@ -58,9 +59,21 @@ def endpoint(value):
     _=u.port
     return u
 
+def http_endpoint(value):
+    # HTTP is opt-in, with a single explicit address, port and fixed API path.
+    u=urlsplit(value)
+    ip=ipaddress.IPv4Address(u.hostname or "")
+    if (not u.port or ip.is_multicast or ip.is_unspecified or ip.is_link_local
+        or ip.is_reserved or value not in (
+            f"http://{ip}:{u.port}/v1", f"http://{ip}:{u.port}/v1/",
+            f"http://{ip}:{u.port}/v1/chat/completions")):
+        raise ValueError("HTTP endpoint")
+    return u._replace(path="/v1/chat/completions")
+
 class Lab:
     def __init__(self,local):
         self.local=local
+        self.confirmed_http=None
         self.lock=threading.Lock()
         self.marker=None
         self.status="UNREACHED"
@@ -73,7 +86,12 @@ class Lab:
             usage={"prompt_tokens":12,"completion_tokens":5,"total_tokens":17,"cached_read_tokens":4,"completion_tokens_details":{"reasoning_tokens":2}}
             return ('data: '+json.dumps({"id":"p3","model":"p3-local","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"content":"OK"},"finish_reason":None}]})+'\n\ndata: '+json.dumps({"id":"p3","model":"p3-local","object":"chat.completion.chunk","choices":[{"index":0,"delta":{},"finish_reason":"stop"}],"usage":usage})+'\n\ndata: [DONE]\n\n').encode()
         u=self.target
-        conn=http.client.HTTPSConnection(u.hostname,u.port,timeout=45,context=ssl.create_default_context())
+        if u.scheme=="https":
+            conn=http.client.HTTPSConnection(u.hostname,u.port,timeout=45,context=ssl.create_default_context())
+        elif u.scheme=="http" and self.confirmed_http==u.geturl() and http_endpoint(u.geturl())==u:
+            conn=http.client.HTTPConnection(u.hostname,u.port,timeout=45)
+        else:
+            raise ValueError("unconfirmed endpoint")
         try:
             body=json.dumps(self.payload).encode()
             conn.request("POST",u.path,body,{"Authorization":"Bearer "+self.key,"Content-Type":"application/json","Accept":"text/event-stream"})
@@ -101,7 +119,7 @@ class Lab:
             self.marker=None
             self.calls+=1
         try:
-            self.status="TLS_OR_CONNECTION"
+            self.status="TLS_OR_CONNECTION" if not self.confirmed_http else "HTTP_CONNECTION"
             raw=self.upstream()
             self.status="SSE"
             self.usage={}
@@ -128,7 +146,7 @@ class Lab:
             self.key=getpass.getpass("Approved department TEST Bearer key (hidden, without Bearer): ")
             if not self.key or any(ord(c)<33 or ord(c)>126 for c in self.key):
                 raise ValueError("key")
-        print("ORA-P3/1.0.17 "+("LOCAL_FIXTURE" if self.local else "LIVE_USAGE"),flush=True)
+        print("ORA-P3/1.0.18 "+("LOCAL_FIXTURE" if self.local else "LIVE_USAGE"),flush=True)
         for i in range(1,self.rounds+1):
             prefix=("Context for a cache test only. "*180 if self.rounds==2 else "")
             self.payload={"model":self.model,"messages":[{"role":"user","content":prefix+"Calculate 137 times 29. Only return the number."}],"stream":True,"stream_options":{"include_usage":True},"max_tokens":128}
@@ -164,10 +182,19 @@ def main():
         if os.getuid()==0 or stack.running() or (stack.PG/"postmaster.pid").exists():
             raise RuntimeError("lab unavailable")
         if not lab.local:
-            if sys.argv[1:] or not sys.stdin.isatty():
+            if sys.argv[1:] not in ([],["--http"]) or not sys.stdin.isatty():
                 print("LIVE FAIL INTERACTIVE_WSL_REQUIRED")
                 return 1
-            lab.target=endpoint(input("Approved internal HTTPS chat/completions endpoint: ").strip())
+            if sys.argv[1:]==["--http"]:
+                lab.target=http_endpoint(input("Approved HTTP apiBaseUrl (http://IPv4:port/v1): ").strip())
+                print("Target:",lab.target.geturl())
+                print("HTTP sends the Bearer key and data in cleartext. No server authentication.")
+                if input("Only on an approved network with a temporary test key. Type HTTP to proceed: ").strip()!="HTTP":
+                    print("CANCELLED")
+                    return 1
+                lab.confirmed_http=lab.target.geturl()
+            else:
+                lab.target=endpoint(input("Approved internal HTTPS chat/completions endpoint: ").strip())
             lab.model=input("Department API model ID: ").strip()
             if not lab.model:
                 return 1

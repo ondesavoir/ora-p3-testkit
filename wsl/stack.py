@@ -1,4 +1,5 @@
 """Dedicated loopback-only WSL laboratory. No production configuration or user keys."""
+import hashlib
 import ctypes as C
 import http.client
 import http.server
@@ -89,6 +90,8 @@ def record(name):
     with open("requests.log","a") as out:
         print(name, file=out)
 
+# Per-process fingerprints for the single isolated replay. No payloads on disk.
+accepted_hashes=set()
 def snapshot():
     pid,before=json.loads(Path("baseline.json").read_text())
     if pid!=os.getpid():
@@ -126,6 +129,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             end={**entry,"choices":[{"index":0,"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":12,"completion_tokens":5,"total_tokens":17}}
             payload="".join("data: "+json.dumps(i)+"\n\n" for i in [entry,end])+"data: [DONE]\n\n"
             return self.answer(200,payload.encode(),"text/event-stream")
+        if self.command=="POST" and self.path=="/__p3/match":
+            return self.answer(200,json.dumps({"matched":data in accepted_hashes}).encode())
         if self.command=="GET" and self.path=="/__p3/summary":
             try:
                 return self.answer(200,json.dumps(snapshot()).encode())
@@ -163,6 +168,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 record("status "+str(r.status))
                 try:
                     reply=json.loads(body)
+                    batch=json.loads(data).get("records",[])
+                    if r.status==200 and reply.get("accepted")==1 and len(batch)==1:
+                        key=batch[0].get("idempotency_key")
+                        if isinstance(key,str) and key:
+                            accepted_hashes.add(hashlib.sha256(key.encode()).hexdigest().encode())
                     record("accepted "+str(int(reply.get("accepted",0))))
                     record("duplicate "+str(int(reply.get("duplicated",0))))
                 except (AttributeError,ValueError,TypeError):
@@ -339,7 +349,7 @@ if __name__=="__main__":
         if not pid or running()!=pid:
             raise SystemExit("SESSION FAIL")
         mode=sys.argv[2]
-        expected={"real-one":17,"usage":17,"route":34,"real":51,"project":17,"cancel":17}[mode]
+        expected={"strict":51,"replay":17,"real-one":17,"usage":17,"route":34,"real":51,"project":17,"cancel":17}[mode]
         if mode=="cancel":
             time.sleep(5)
         for _ in range(20):

@@ -25,6 +25,8 @@ const labModel = "config/private-managed"
 const labAlias = "dept/managed-auto"
 
 type realLab struct {
+	live                       bool
+	compat                     atomic.Bool
 	initial                    [32]byte
 	turn                       atomic.Int32
 	stopAck                    atomic.Bool
@@ -205,7 +207,7 @@ func waitPolicy(origin string, limit, interval time.Duration) bool {
 func labPolicy() bool { return waitPolicy(labOrigin, 15*time.Second, 500*time.Millisecond) }
 func runRealLab(c Config, mode string) bool {
 	failAt := func(s string) bool { fmt.Println("CLI FAIL", s); return false }
-	if mode != "route" && mode != "real-one" && mode != "usage" && mode != "real" && mode != "project" && mode != "cancel" {
+	if mode != "strict" && mode != "replay" && mode != "route" && mode != "real-one" && mode != "usage" && mode != "real" && mode != "project" && mode != "cancel" {
 		return failAt("MODE")
 	}
 	if !c.AllowReal {
@@ -219,7 +221,7 @@ func runRealLab(c Config, mode string) bool {
 		return failAt("TEMP")
 	}
 	defer os.RemoveAll(root)
-	l := &realLab{root: root, managed: filepath.Join(root, "data", "managed-cac")}
+	l := &realLab{live: true, root: root, managed: filepath.Join(root, "data", "managed-cac")}
 	c.lab = l
 	c.desktopProbe = true
 	pkg := "ora-space.codeagent-v0.7.2-p3.1.orax"
@@ -250,7 +252,11 @@ func runRealLab(c Config, mode string) bool {
 	if why != "" {
 		return failAt(why)
 	}
+	crashed := false
 	defer func() {
+		if crashed {
+			return
+		}
 		select {
 		case <-h.done:
 			fmt.Println("HOST already_closed=1")
@@ -299,16 +305,23 @@ func runRealLab(c Config, mode string) bool {
 	fmt.Println("LOCK PASS rejected=2")
 	l.route("session")
 	n := 3
-	if mode == "project" || mode == "usage" || mode == "real-one" {
+	if mode == "replay" || mode == "project" || mode == "usage" || mode == "real-one" {
 		n = 1
 	}
 	if mode == "cancel" || mode == "route" {
 		n = 2
 	}
 	prev := 0
+	gateway := 0
 	for i := 1; i <= n; i++ {
 		l.turn.Store(int32(i))
 		l.route("before")
+		if i > 1 {
+			if code, _ := l.settings(false); code != "OK" {
+				l.deny(code)
+				return failAt("ROUTE_BLOCKED")
+			}
+		}
 		a.probe = &replyProbe{sid: sid}
 		after := time.Duration(0)
 		if mode == "cancel" && i == 1 {
@@ -343,6 +356,33 @@ func runRealLab(c Config, mode string) bool {
 			fmt.Println("ACP CHECK DELTA")
 		}
 		prev = t
+		if mode == "replay" {
+			if t != 17 {
+				return failAt("REPLAY_USAGE")
+			}
+			crashed = true
+			return replayLab(ctx, c, dir, h)
+		}
+		if mode == "real" || mode == "route" || mode == "cancel" {
+			var stats map[string]int
+			for j := 0; j < 6; j++ {
+				stats = l.snapshot(fmt.Sprintf("turn%d_received", i))
+				if stats != nil && stats["gateway"] >= gateway+17 {
+					break
+				}
+				time.Sleep(200 * time.Millisecond)
+			}
+			if stats == nil || stats["gateway"] < gateway+17 || stats["company"] != 0 {
+				return failAt("GATEWAY_UNCONFIRMED")
+			}
+			fmt.Printf("ROUTE turn=%d gateway_delta=%d acp_delta=%s\n", i, stats["gateway"]-gateway, deltaText)
+			gateway = stats["gateway"]
+			if deltaText == "17" {
+				l.compat.Store(true)
+			} else {
+				l.compat.Store(false)
+			}
+		}
 		if i == 1 && (mode == "usage" || mode == "route") {
 			l.snapshot("turn1")
 			time.Sleep(2 * time.Second)

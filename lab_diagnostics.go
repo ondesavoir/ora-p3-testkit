@@ -58,7 +58,10 @@ func (l *realLab) settings(pin bool) (string, string) {
 	}
 	key := str(ent["apiKey"]) == "fixture-only"
 	provider := s["provider"] == "config"
+	kind := providerKind(s)
+	compatible := key && url == l.proxy && labURL.MatchString(url) && !pin && l.compat.Load() && l.selected.Load() && compatibleKind(kind) && privateID(str(s["model"])) && privateID(str(ent["mainModel"]))
 	state := fmt.Sprintf("changed=%t proxy_same=%t fixture_key=%t provider=%t model=%s main=%s", sha256.Sum256(b) != l.initial, url == l.proxy, key, provider, labClass(str(s["model"])), labClass(str(ent["mainModel"])))
+	state += fmt.Sprintf(" provider_kind=%s compatible=%t", kind, !provider && compatible)
 	switch {
 	case !labURL.MatchString(url):
 		return "PROXY_INVALID", state
@@ -66,7 +69,9 @@ func (l *realLab) settings(pin bool) (string, string) {
 		return "PROXY_CHANGED", state
 	case !key:
 		return "KEY_CHANGED", state
-	case !provider:
+	case !pin && l.live && (!privateID(str(s["model"])) || !privateID(str(ent["mainModel"]))):
+		return "MODEL_CHANGED", state
+	case !provider && !compatible:
 		return "PROVIDER_CHANGED", state
 	}
 	return "OK", state
@@ -91,7 +96,7 @@ func (l *realLab) queue(name string) int {
 	}
 	return len(bytes.FieldsFunc(b, func(r rune) bool { return r == '\n' }))
 }
-func (l *realLab) snapshot(phase string) {
+func (l *realLab) snapshot(phase string) map[string]int {
 	q, d := l.queue("telemetry-queue.jsonl"), l.queue("telemetry-dead-letter.jsonl")
 	hc := http.Client{Transport: &http.Transport{DisableKeepAlives: true}, Timeout: 2 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	res, e := hc.Get(labOrigin + "/__p3/summary")
@@ -100,10 +105,11 @@ func (l *realLab) snapshot(phase string) {
 		var stats map[string]int
 		if res.StatusCode == 200 && json.NewDecoder(io.LimitReader(res.Body, 4096)).Decode(&stats) == nil && len(stats) == 9 {
 			fmt.Printf("SAMPLE %s queue=%d dead=%d gateway=%d plugin=%d company=%d missing=%d posts=%d http=%d success=%d accepted=%d duplicate=%d\n", phase, q, d, stats["gateway"], stats["plugin"], stats["company"], stats["missing"], stats["posts"], stats["http"], stats["success"], stats["accepted"], stats["duplicate"])
-			return
+			return stats
 		}
 	}
 	fmt.Printf("SAMPLE %s CHECK UNAVAILABLE queue=%d dead=%d\n", phase, q, d)
+	return nil
 }
 func labUsage(total, prev int) (string, string) {
 	if total < 0 {

@@ -11,7 +11,7 @@ def run(op):
     subprocess.run([sys.executable, str(stack.HERE), op], check=True, timeout=50)
 
 def check():
-    print("ORA-P3/1.0.13 WSL", flush=True)
+    print("ORA-P3/1.0.14 WSL", flush=True)
     phase = "LOCK"
     owned = False
     ok = False

@@ -2,6 +2,22 @@
 
 在 Windows 上观察真实 CodeAgent ACP，在 WSL 里验证部门网关与 PostgreSQL。控制台内嵌在程序中，无需安装浏览器扩展或使用外部 Agent。向外反馈时只复制经批准的诊断文本。仓库未包含任何公司模型凭据、公司程序或网关源码。
 
+## v1.0.14 Provider 兼容与崩溃补报
+
+沿用 v1.0.13 的 Windows 配置、WSL 网关和 0.7.2-p3.1 包。退出旧联调台，进入仓库执行 `git pull --ff-only` 和 `.\ora-p3.exe --version`。无需重新部署、设置策略地址、替换插件或登录。默认 WSL 发行版需与部署时一致。逐条运行，每次使用新的临时目录。
+
+```powershell
+.\lab.cmd real
+.\lab.cmd replay
+.\lab.cmd strict
+```
+
+- real 连续三轮。首次启动和首轮发出前保持严格检查。只在上一轮回复符合预期、ACP 增量为 17 且本机实验网关用量至少增加 17 后启用有限兼容。Provider 字段缺失、null、空白、config 的大小写或空格变体、openai 可参与兼容。要求 CLI 当前模型、配置的 model 和 enterprise.mainModel 均为托管私有模型，虚构 Key 与固定回环代理地址不变。未知值、非字符串非空值和公司模型仍拦截。只观察配置，不改写 CLI 的 Provider。判断是否放行以 CONFIG before、BLOCK 和 ROUTE 为准。首轮 CONFIG after 发生在账本核对之前。
+- replay 在一轮成功且有一条未发送的用量记录落盘后，强制终止本次实验启动的插件和 CLI。用同一个临时数据目录重启插件，重新建立 CLI 握手，不发起新推理。等待约 12 秒后正常停止。比较崩溃前后本地队列、用量上报幂等键的摘要、网关回执与账本。摘要只在本机比较。same_record=true、remaining=0、accepted=1、duplicate=0、plugin=17 且网关私有用量不再增加才符合预期。phase=running 表示运行期间已补报，phase=shutdown 表示停止时才确认。NO_PENDING_WINDOW 表示已提前上报或没有捕获落盘窗口，本轮不能证明恢复能力。此测试不覆盖整机断电或真实 Desktop 重启。
+- strict 为严格对照，保留 Provider 必须等于 config 的要求。若发生改写，预期出现 PROVIDER_CHANGED 和 CLI_INCOMPLETE。预检拦截后会尝试正常停止插件。其他命令不受该次失败影响。
+- route 可选，首轮等待约 12 秒再发送第二轮。project、cancel 沿用此前的独立测试。兼容逻辑不修改产品或正式路由策略。使用合成上游，辅助请求也会计入网关。若三轮 ACP 和插件为 51、网关为 68，请保留 LEDGER CHECK 和 HTTP 分类结果，不据此推断正式扣费。
+- 只需回传各段 ORA-P3 到 END。沿用下文的临时身份与网络限制。若 CLI 意外要求登录，请停止，不输入真实凭据。
+
 ## v1.0.13 托管路由与用量诊断
 
 沿用下方 v1.0.11 的环境及已解密插件包，先在 Windows 仓库目录执行 `git pull --ff-only`。短时间内连续启动时 Windows 可能暂时无法连接 WSL，自动重试成功即可继续。逐条运行，每条独立启停本机网关。

@@ -1,5 +1,15 @@
 # P4.5 单人演示 v2 | 先做一轮，回传一个文件
 
+**Windows 启动补丁 v2.1**　原 ZIP 的引导器只认 `Ora.exe`。安装文件名为 `ora-desktop.exe` 或 `Ora Desktop.exe` 时，首次解压后或遇到 ORA_PATH 时，在 WSL 测试仓库根目录执行以下命令。补丁只增加一个文件，WSL 服务和已安装的插件无需更新。
+
+```bash
+git fetch origin codex/p45-local-demo-v1 &&
+git show FETCH_HEAD:guide-v2.1.mjs > demo45v2/guide-v2.1.mjs &&
+echo '5efe66bf616576735dd32b88c80f2103154452f089ada39a285c27847bda23a2  demo45v2/guide-v2.1.mjs' | sha256sum -c -
+```
+
+校验成功后，第 3 步在 Windows PowerShell 中改用 `node .\guide-v2.1.mjs`，或在命令后加带引号的实际程序完整路径。第 2 步仍使用原来的 `guide.py`。若已用 `desktop.mjs` 打开测试窗口，请继续当前体验，退出后用 `node .\guide.mjs report` 填写问卷，下次启动再使用补丁。
+
 第一轮只用模拟模型，约 5–10 分钟。准备现有的 Windows 测试账号、Ora Desktop、CodeAgent CLI、Node 22.20+、Deno 2.9.5、WSL2 Ubuntu 和原来的 pa45-30.key。电脑上要有之前 P3 的 PostgreSQL 工具或本机 PostgreSQL、Python 3.10+、python3-cryptography、OpenSSL。无需启动 Docker、输入真实账号或公司模型 Key。分支里的 P3 安装包、旧版 lab.cmd 以及 README.md 的进阶操作本轮都不用。
 
 **已经用 v1 做过体验**：下面只做第 1 步。到第 3 步的 PowerShell 目录，执行 `node .\guide.mjs report`。按实际记得的现象回答，没做过选 0。跳到第 6 步。旧版没有自动采集，本次问卷不追溯旧日志。

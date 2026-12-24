@@ -1,13 +1,19 @@
-# P4.5 v3.1 公司电脑操作手册
+# P4.5 v3.2 公司电脑操作手册
+
+**从 v3.1 升级**　上限已由 2 调至 30 个同时驻留的会话，管理进程单独计算。此版本仍是单人体验包。每个会话使用独立 CLI，资源占用会随会话数增加，模拟测试不代表实机可以同时承载 30 个模型任务。私有演示每次启动的 20 次上游请求保护不变。
+
+1. 退出测试 Ora 和托盘。执行 2A 下载到新的 demo45v32 目录。已运行的 v3.1 网关和原生监控可以保留，后续从 v3.2 目录启动。包密钥、HTTP 配置、W3 测试登录和同模式工作区继续复用。
+2. 如果 A 已就绪，直接去第 6 步或第 7.4 步。未启动时按第 9 步运行。用新目录的 start.mjs 启动后，必须在 Ora 插件管理中从本地安装本次打印的 .orax，确认启用 0.8.0-demo.2423.30。私有和公司模式各自安装。仅更新脚本不会替换 Ora 里已安装的旧版。
+3. 完全退出 Ora 含托盘，重新执行对应的 Windows 启动命令。保留前两个会话，再开第三个发送一条测试消息，然后回到前两个确认能继续使用。无需一次开满 30 个。
 
 **开始前先替换路径**　将全文的 你的Windows用户名 换为实际目录名。示例仓库和包密钥位于 C 盘，Ora 位于 D 盘。如果安装位置不同，请同步调整 Windows 路径和 WSL 挂载点，例如 D 盘对应 /mnt/d。仅在本机修改路径，切勿提交个人配置。
 
-**适用环境**　已克隆 P3 测试仓库，WSL2 Ubuntu 拉代码和运行网关，Windows 打开 Ora，部门私有接口用 HTTP，公司模型用 W3，监控使用原生 Grafana 和 Prometheus。无需 Docker。适用于 [P3 演示分支 ca019ad](https://github.com/ondesavoir/ora-p3-testkit/tree/ca019ad0bcda134d9e6ec7838b1989b521889cf3)，对应 [#2425](https://github.com/ora-space/circus/issues/2425)。
+**适用环境**　已克隆 P3 测试仓库，WSL2 Ubuntu 拉代码和运行网关，Windows 打开 Ora，部门私有接口用 HTTP，公司模型用 W3，监控使用原生 Grafana 和 Prometheus。无需 Docker。适用于 P3 演示分支 codex/p45-local-demo-v1，对应 [#2425](https://github.com/ora-space/circus/issues/2425)。
 
 | 你现在的状态 | 从哪里开始 |
 |---|---|
-| 只用过 v2，或还没解压 v3.1 | 按 1–8 首次完整体验 |
-| 已解压 v3.1，缺少免 Docker 监控脚本 | 只执行 2B，再按需继续 |
+| 只用过 v2，或还没解压 v3.2 | 按 1–8 首次完整体验 |
+| 已解压 v3.2，缺少免 Docker 监控脚本 | 只执行 2B，再按需继续 |
 | A 已经显示 READY | 保留 A，缺脚本时在 B 执行 2B，然后去第 5 步 |
 | 只想先用公司模型 | 完成 1、2、3 的预检，跳到 7，再按 5、6 操作 |
 | 以前已完成初始化 | 看第 9 节日常速查 |
@@ -64,35 +70,35 @@ if (Test-Path -LiteralPath '.\config.json' -PathType Leaf) {
 
 ### 2A　完整安装或更新
 
-在 WSL A 运行。整段执行，两次校验都成功才继续。会更新 demo45v31 内的演示文件，保留仓库根目录原有 config.json。已修改过演示脚本时先保存自己的修改。
+在 WSL A 运行。整段执行，两次校验都成功才继续。会更新 demo45v32 内的演示文件，保留仓库根目录原有 config.json。已修改过演示脚本时先保存自己的修改。
 
 ```bash
 cd /mnt/c/Users/你的Windows用户名/Desktop/ora-space/ora-p3-testkit &&
 git fetch origin codex/p45-local-demo-v1 &&
-git show FETCH_HEAD:P45-models-v3.1.zip > P45-models-v3.1.zip &&
-git show FETCH_HEAD:P45-models-v3.1.sha256 | sha256sum -c - &&
-python3 -m zipfile -e P45-models-v3.1.zip demo45v31 &&
-git show FETCH_HEAD:monitor-native.sh > demo45v31/monitor-native.sh &&
-git show FETCH_HEAD:monitor-native.sha256 | (cd demo45v31 && sha256sum -c -)
+git show FETCH_HEAD:P45-models-v3.2.zip > P45-models-v3.2.zip &&
+git show FETCH_HEAD:P45-models-v3.2.sha256 | sha256sum -c - &&
+python3 -m zipfile -e P45-models-v3.2.zip demo45v32 &&
+git show FETCH_HEAD:monitor-native.sh > demo45v32/monitor-native.sh &&
+git show FETCH_HEAD:monitor-native.sha256 | (cd demo45v32 && sha256sum -c -)
 ```
 
-看到 P45-models-v3.1.zip: OK 和 monitor-native.sh: OK，跳到第 3 步。脚本独立于 ZIP，单独解压 ZIP 不会得到该文件。此处只用 git fetch 和 git show，不用 git pull 或 git switch。
+看到 P45-models-v3.2.zip: OK 和 monitor-native.sh: OK，跳到第 3 步。ZIP 已包含免 Docker 监控脚本，上述步骤同时校验分支上的独立副本。此处只用 git fetch 和 git show，不用 git pull 或 git switch。
 
-### 2B　已经有 demo45v31，只补监控脚本
+### 2B　已经有 demo45v32，只补监控脚本
 
 如已执行 2A，跳过。可在 WSL B 单独执行，不中断窗口 A。
 
 ```bash
 cd /mnt/c/Users/你的Windows用户名/Desktop/ora-space/ora-p3-testkit &&
 git fetch origin codex/p45-local-demo-v1 &&
-git show FETCH_HEAD:monitor-native.sh > demo45v31/monitor-native.sh &&
-git show FETCH_HEAD:monitor-native.sha256 | (cd demo45v31 && sha256sum -c -)
+git show FETCH_HEAD:monitor-native.sh > demo45v32/monitor-native.sh &&
+git show FETCH_HEAD:monitor-native.sha256 | (cd demo45v32 && sha256sum -c -)
 ```
 
 ## 3　WSL A 预检与首次部门配置
 
 ```bash
-cd /mnt/c/Users/你的Windows用户名/Desktop/ora-space/ora-p3-testkit/demo45v31
+cd /mnt/c/Users/你的Windows用户名/Desktop/ora-space/ora-p3-testkit/demo45v32
 KEY=/mnt/c/Users/你的Windows用户名/pa45-30.key
 python3 -B play.py doctor "$KEY"
 ```
@@ -137,7 +143,7 @@ READY private https://127.0.0.1:26430
 等 A 出现 READY private 或 READY company 后，在 B 运行：
 
 ```bash
-cd /mnt/c/Users/你的Windows用户名/Desktop/ora-space/ora-p3-testkit/demo45v31
+cd /mnt/c/Users/你的Windows用户名/Desktop/ora-space/ora-p3-testkit/demo45v32
 bash monitor-native.sh
 ```
 
@@ -165,7 +171,7 @@ bash monitor.sh watch
 **离线放包**　如果 WSL 下载失败，可在公司允许的环境下载 [Grafana OSS 12.2.1 Linux amd64](https://dl.grafana.com/grafana/release/12.2.1/grafana_12.2.1_18655849634_linux_amd64.tar.gz) 和 [Prometheus 3.5.0 Linux amd64](https://github.com/prometheus/prometheus/releases/download/v3.5.0/prometheus-3.5.0.linux-amd64.tar.gz)，保留原名和压缩格式。若存放在 Windows 默认下载目录，在 B 执行：
 
 ```bash
-cd /mnt/c/Users/你的Windows用户名/Desktop/ora-space/ora-p3-testkit/demo45v31
+cd /mnt/c/Users/你的Windows用户名/Desktop/ora-space/ora-p3-testkit/demo45v32
 downloads=/mnt/c/Users/你的Windows用户名/Downloads
 mkdir -p ~/.cache/ora-p45-native &&
 cp "$downloads/grafana_12.2.1_18655849634_linux_amd64.tar.gz" ~/.cache/ora-p45-native/ &&
@@ -180,7 +186,7 @@ Windows 下载目录在其他盘时只改 downloads。脚本会核对官方 SHA-
 在第 1 步的 PowerShell 中执行对应模式的一条启动命令。为方便新开终端，下面再次列出完整路径。
 
 ```powershell
-Set-Location -LiteralPath 'C:\Users\你的Windows用户名\Desktop\ora-space\ora-p3-testkit\demo45v31'
+Set-Location -LiteralPath 'C:\Users\你的Windows用户名\Desktop\ora-space\ora-p3-testkit\demo45v32'
 $ora = 'D:\Users\你的Windows用户名\AppData\Local\ora\ora-desktop.exe'
 $key = 'C:\Users\你的Windows用户名\pa45-30.key'
 ```
@@ -199,9 +205,9 @@ node .\start.mjs company "$ora" "$key"
 
 公司模式每次启动会显示公司模型 ID，核对后输入 W3，确认允许真实调用。私有模式看到 Verified gateway policy: private，公司模式应为 company。不要从开始菜单启动。
 
-1. 首次打开每种模式时，在 Ora 插件管理中选择本地安装。把 PowerShell 的 Install locally 后面的完整 .orax 路径粘贴到文件框，确认 CodeAgent 0.8.0-demo.2423 已启用。同版本已启用可跳过。若要求重启，完全退出含托盘，再执行当前模式的启动命令。
+1. 首次打开每种模式时，在 Ora 插件管理中选择本地安装。把 PowerShell 的 Install locally 后面的完整 .orax 路径粘贴到文件框，确认 CodeAgent 0.8.0-demo.2423.30 已启用。同版本已启用可跳过。若要求重启，完全退出含托盘，再执行当前模式的启动命令。
 2. 打开 PowerShell 打印的 Workspace 目录，确认有 rollup.mjs。私有与公司模式分开保存，原 v3 的同模式测试数据可复用。看不到日常会话属于预期。看到日常资料、私有模式要求 W3 登录或可手动切换模型时先暂停，不要输入个人凭据。
-3. 新建一个 CodeAgent 会话。模型显示“部门托管模型（自动路由）”，在网关切换策略，无需手动切换。每种模式用一个会话即可，再次体验可以继续使用该会话。当前演示插件仍有双会话限制，无需新建第三个会话或删除历史。
+3. 新建一个 CodeAgent 会话。模型显示“部门托管模型（自动路由）”，在网关切换策略，无需手动切换。每个插件实例最多同时驻留 30 个独占会话。已存历史数量不计入此上限，加载后会占用名额。
 4. 发送下方相同问题，可允许读取样例文件，不批准命令执行或文件修改。
 
 > 请只读分析工作区的 rollup.mjs，说明为什么当前会算出 71。如果排除探测请求，私有模型只统计网关记录，公司模型只统计插件记录，正确结果是多少？给出最小修改建议，不要运行命令或修改文件。
@@ -230,7 +236,7 @@ node .\start.mjs company "$ora" "$key"
 确认是公司允许复制的专用测试账号。已完成 v3 公司登录且仍有效时可跳过。
 
 ```powershell
-Set-Location -LiteralPath 'C:\Users\你的Windows用户名\Desktop\ora-space\ora-p3-testkit\demo45v31'
+Set-Location -LiteralPath 'C:\Users\你的Windows用户名\Desktop\ora-space\ora-p3-testkit\demo45v32'
 node .\start.mjs import-p3
 ```
 
@@ -247,7 +253,7 @@ node .\start.mjs login
 **7.3 WSL A 启动公司策略**
 
 ```bash
-cd /mnt/c/Users/你的Windows用户名/Desktop/ora-space/ora-p3-testkit/demo45v31
+cd /mnt/c/Users/你的Windows用户名/Desktop/ora-space/ora-p3-testkit/demo45v32
 KEY=/mnt/c/Users/你的Windows用户名/pa45-30.key
 python3 -Bu play.py p3-company "$KEY"
 ```
@@ -259,7 +265,7 @@ p3-company 自动取仓库根目录 config.json 的 companyModel。缺少公司�
 **7.4 Windows 启动公司模式**
 
 ```powershell
-Set-Location -LiteralPath 'C:\Users\你的Windows用户名\Desktop\ora-space\ora-p3-testkit\demo45v31'
+Set-Location -LiteralPath 'C:\Users\你的Windows用户名\Desktop\ora-space\ora-p3-testkit\demo45v32'
 $ora = 'D:\Users\你的Windows用户名\AppData\Local\ora\ora-desktop.exe'
 $key = 'C:\Users\你的Windows用户名\pa45-30.key'
 node .\start.mjs company "$ora" "$key"
@@ -274,7 +280,7 @@ node .\start.mjs company "$ora" "$key"
 1. 先正常退出 Ora，包括托盘，等待 PowerShell 返回。
 2. WSL A 按 Ctrl+C，等 STOPPED。WSL B 按 Ctrl+C，等 Monitoring stopped。原生监控由 B 管理，无需运行旧 Docker 停止命令。
 3. 默认保留本机测试目录、登录、HTTP 加密配置和缓存。WSL 数据在 ~/.local/share/ora-p45-models，Windows 数据在 %LOCALAPPDATA%\OraP45Models。系统浏览器和凭据管理器仍可能共享。
-4. 需要移除本次演示 HTTP 缓存时，停掉 A，在 demo45v31 运行 `python3 -B play.py forget-http`。更换地址、IP 或 Key 时，重跑 setup-http。清除本地配置不会撤销服务端授权。按公司规定回收短期 Key，使用官方 CLI 注销测试账号。不要删除原 P3 配置。
+4. 需要移除本次演示 HTTP 缓存时，停掉 A，在 demo45v32 运行 `python3 -B play.py forget-http`。更换地址、IP 或 Key 时，重跑 setup-http。清除本地配置不会撤销服务端授权。按公司规定回收短期 Key，使用官方 CLI 注销测试账号。不要删除原 P3 配置。
 
 ## 9　日常启动速查
 
@@ -283,7 +289,7 @@ node .\start.mjs company "$ora" "$key"
 **WSL A**　进目录、定义 KEY，下面示例启动私有模式。若要公司模式，把最后一行换成 `python3 -Bu play.py p3-company "$KEY"`。
 
 ```bash
-cd /mnt/c/Users/你的Windows用户名/Desktop/ora-space/ora-p3-testkit/demo45v31
+cd /mnt/c/Users/你的Windows用户名/Desktop/ora-space/ora-p3-testkit/demo45v32
 KEY=/mnt/c/Users/你的Windows用户名/pa45-30.key
 python3 -Bu play.py private-http "$KEY"
 ```
@@ -291,14 +297,14 @@ python3 -Bu play.py private-http "$KEY"
 **WSL B**　等 A 显示 READY，只启动一次。
 
 ```bash
-cd /mnt/c/Users/你的Windows用户名/Desktop/ora-space/ora-p3-testkit/demo45v31
+cd /mnt/c/Users/你的Windows用户名/Desktop/ora-space/ora-p3-testkit/demo45v32
 bash monitor-native.sh
 ```
 
 **PowerShell**　对应私有模式。若要公司模式，把最后一行换成 `node .\start.mjs company "$ora" "$key"`。
 
 ```powershell
-Set-Location -LiteralPath 'C:\Users\你的Windows用户名\Desktop\ora-space\ora-p3-testkit\demo45v31'
+Set-Location -LiteralPath 'C:\Users\你的Windows用户名\Desktop\ora-space\ora-p3-testkit\demo45v32'
 $ora = 'D:\Users\你的Windows用户名\AppData\Local\ora\ora-desktop.exe'
 $key = 'C:\Users\你的Windows用户名\pa45-30.key'
 node .\start.mjs private "$ora" "$key"

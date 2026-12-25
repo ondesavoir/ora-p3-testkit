@@ -1,6 +1,17 @@
-# 独占 SDK 真机验证 v1
+# 独占 SDK 真机验证 v1.1
 
 沿用上次的 Windows x64、Node.js 22+、Deno 2.9.x、CodeAgent CLI 和 P4.5 本地密钥。无需启动 Ora、Docker 或真实模型。请在符合公司要求、允许环回通信并限制非必要外联的环境中运行。Deno 的网络权限不约束原生 CLI。
+
+## 已经解压 v1 时更新
+
+v1.1 支持 `bin\codeagent-launcher.exe` 和 `bin\codeagentcli.exe`，自动优先查找前者。已解压 v1 的用户可在旧的 `run` 目录打开 Windows PowerShell 执行以下命令。默认 WSL 发行版需要能够访问原来的仓库。新包解压到同级的 `run11`，原有报告保留。
+
+```powershell
+wsl.exe -- bash -c 'set -eo pipefail; cd ..; git -C .. fetch --no-tags origin refs/heads/codex/2525-exclusive-sdk-v1; git -C .. archive FETCH_HEAD Exclusive-2525-v1.1.zip Exclusive-2525-v1.1.sha256 | tar -xf -; sha256sum -c Exclusive-2525-v1.1.sha256; python3 -m zipfile -e Exclusive-2525-v1.1.zip run11'
+if ($LASTEXITCODE -eq 0) { & ..\run11\start.cmd }
+```
+
+若只想检查路径，在新包目录运行 `node run.mjs locate`。摘要的 `bin=LAUNCHER/ca1` 表示找到启动器和安装目录里的证书文件。证书变量仅传给本轮进程，沿用环回代理限制。无需改动 CLI 安装目录。测试内容及加密载荷与 v1 相同。
 
 ## WSL 下载
 
@@ -11,10 +22,10 @@
   set -eo pipefail
   git fetch --no-tags origin refs/heads/codex/2525-exclusive-sdk-v1
   out=$(mktemp -d ./exclusive2525-XXXXXX)
-  git archive FETCH_HEAD Exclusive-2525-v1.zip Exclusive-2525-v1.sha256 Exclusive-2525-guide.md | tar -xf - -C "$out"
+  git archive FETCH_HEAD Exclusive-2525-v1.1.zip Exclusive-2525-v1.1.sha256 Exclusive-2525-guide.md | tar -xf - -C "$out"
   cd "$out"
-  echo 'bfaf0c324943a336078e82745927cb2a624bbfc21ce5381e3d3a83acd415ecb4  Exclusive-2525-v1.zip' | sha256sum -c -
-  python3 -m zipfile -e Exclusive-2525-v1.zip run
+  echo 'de09a60f3ad336b521869602a251666b62a822115b7c48aba019ba58310deb30  Exclusive-2525-v1.1.zip' | sha256sum -c -
+  python3 -m zipfile -e Exclusive-2525-v1.1.zip run
   wslpath -w "$PWD/run"
   explorer.exe "$(wslpath -w "$PWD/run")" || true
 )

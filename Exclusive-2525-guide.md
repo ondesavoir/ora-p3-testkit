@@ -1,17 +1,19 @@
-# 独占 SDK 真机验证 v1.1
+# 独占 SDK 真机验证 v1.2
 
 沿用上次的 Windows x64、Node.js 22+、Deno 2.9.x、CodeAgent CLI 和 P4.5 本地密钥。无需启动 Ora、Docker 或真实模型。请在符合公司要求、允许环回通信并限制非必要外联的环境中运行。Deno 的网络权限不约束原生 CLI。
 
-## 已经解压 v1 时更新
+## 已解压 v1 或 v1.1 时更新
 
-v1.1 支持 `bin\codeagent-launcher.exe` 和 `bin\codeagentcli.exe`，自动优先查找前者。已解压 v1 的用户可在旧的 `run` 目录打开 Windows PowerShell 执行以下命令。默认 WSL 发行版需要能够访问原来的仓库。新包解压到同级的 `run11`，原有报告保留。
+v1.2 优先查找 `versions\数字版本\bin\codeagentcli.exe`，兼容旧版 `bin\codeagentcli.exe` 和 `bin\codeagent-launcher.exe`。在原来的 `run` 或 `run11` 目录打开 Windows PowerShell 执行以下命令。默认 WSL 发行版需要能够访问原来的仓库。新包解压到同级的 `run12`，原有报告保留。
 
 ```powershell
-wsl.exe -- bash -c 'set -eo pipefail; cd ..; git -C .. fetch --no-tags origin refs/heads/codex/2525-exclusive-sdk-v1; git -C .. archive FETCH_HEAD Exclusive-2525-v1.1.zip Exclusive-2525-v1.1.sha256 | tar -xf -; sha256sum -c Exclusive-2525-v1.1.sha256; python3 -m zipfile -e Exclusive-2525-v1.1.zip run11'
-if ($LASTEXITCODE -eq 0) { & ..\run11\start.cmd }
+wsl.exe -- bash -c 'set -eo pipefail; cd ..; git -C .. fetch --no-tags origin refs/heads/codex/2525-exclusive-sdk-v1; git -C .. archive FETCH_HEAD Exclusive-2525-v1.2.zip Exclusive-2525-v1.2.sha256 | tar -xf -; sha256sum -c Exclusive-2525-v1.2.sha256; python3 -m zipfile -e Exclusive-2525-v1.2.zip run12'
+if ($LASTEXITCODE -eq 0) { & ..\run12\start.cmd }
 ```
 
-若只想检查路径，在新包目录运行 `node run.mjs locate`。摘要的 `bin=LAUNCHER/ca1` 表示找到启动器和安装目录里的证书文件。证书变量仅传给本轮进程，沿用环回代理限制。无需改动 CLI 安装目录。测试内容及加密载荷与 v1 相同。
+在新包目录运行 `node run.mjs locate` 可以单独检查路径。若看到 `CLI_OK VERSIONED 1.2616.02 ca=1`，表示找到了该目录下的原生 CLI 和安装根目录的证书文件。可执行文件实际版本以 SDK 报告为准。若看到 `CLI_MULTIPLE`，按 README.txt 显式指定要验证的版本。不会选择第三方依赖目录中的同名程序。
+
+测试仍保留临时用户目录和环回代理限制。新增启动诊断，区分进程退出、就绪超时、健康检查、应用校验和事件流失败。连续两次就绪前退出时自动检查版本与命令帮助。回传文件只保留退出码、时间、字节数和固定诊断类别，无需粘贴原始日志。
 
 ## WSL 下载
 
@@ -22,10 +24,10 @@ if ($LASTEXITCODE -eq 0) { & ..\run11\start.cmd }
   set -eo pipefail
   git fetch --no-tags origin refs/heads/codex/2525-exclusive-sdk-v1
   out=$(mktemp -d ./exclusive2525-XXXXXX)
-  git archive FETCH_HEAD Exclusive-2525-v1.1.zip Exclusive-2525-v1.1.sha256 Exclusive-2525-guide.md | tar -xf - -C "$out"
+  git archive FETCH_HEAD Exclusive-2525-v1.2.zip Exclusive-2525-v1.2.sha256 Exclusive-2525-guide.md | tar -xf - -C "$out"
   cd "$out"
-  echo 'de09a60f3ad336b521869602a251666b62a822115b7c48aba019ba58310deb30  Exclusive-2525-v1.1.zip' | sha256sum -c -
-  python3 -m zipfile -e Exclusive-2525-v1.1.zip run
+  echo 'aeb5988696da793f4fd6add2edd68da830f6e5173ec1d1a4abe53c05d7f4a6c2  Exclusive-2525-v1.2.zip' | sha256sum -c -
+  python3 -m zipfile -e Exclusive-2525-v1.2.zip run
   wslpath -w "$PWD/run"
   explorer.exe "$(wslpath -w "$PWD/run")" || true
 )

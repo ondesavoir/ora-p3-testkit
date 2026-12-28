@@ -1,0 +1,54 @@
+# CodeAgent WSL2 · 一键启动网关和 SLA 看板
+
+适用于已经跑通 WSL1 的 Windows x64、Ubuntu WSL2 和普通安装版 Ora。沿用原来的插件、账本、P45 包密钥和本机用户的 DPAPI 配置。无需 Docker、sudo 或手工导入监控配置。网关以本机测试身份记账，只供单机联调。请不要将端口转发给其他人。
+
+## 下载和启动
+
+完成任务后退出 Ora（包括托盘）。在原网关窗口按 Ctrl+C，等到 STOPPED。在 Windows 用户目录下的本仓库任意子目录中，用原来的 WSL 用户执行以下整段命令。
+
+```bash
+cd "$(git rev-parse --show-toplevel)" &&
+git -c http.version=HTTP/1.1 fetch --no-tags origin refs/heads/codex/2076-wsl-ora2 &&
+out=$(mktemp -d ./ora-wsl2-XXXXXX) &&
+git show FETCH_HEAD:Ora-2076-WSL2.zip > "$out/kit.zip" &&
+cd "$out" &&
+echo '22b5dfc7c38dc9eb57e108399a06e00322ed355bea2b66dd214073ee5332fd86  kit.zip' | sha256sum -c - &&
+python3 -m zipfile -e kit.zip . &&
+wslpath -w "$PWD" &&
+bash gateway.sh start
+```
+
+- 记下输出的解压目录。第一次会从官方 HTTPS 地址下载 Linux x86_64 监控组件，合计约 600 MB，校验 SHA-256 后安装到 WSL 的用户目录。建议预留 4 GB 可用空间。中断时可在解压目录重试。安装成功后复用本机组件。
+- **仅在确认本次授权范围与费用后输入 LIVE**。脚本沿用已批准的 P45 私有 HTTP 上游。WSL 到上游是明文 HTTP，密钥、项目提示、工具结果和上下文可能通过这段链路传输。仅使用已授权项目。无需输入或发送密钥。
+- 启动后网关立即主动拨测，随后每 20 秒一次，空闲也会发出。内容固定为 ping 和空操作工具定义，max_tokens 为 16，不附带项目内容。沿用同一模型和凭据，可能计费。每次启动最多 90 次拨测，约 30 分钟后整套服务自动停止，提前约 2 分钟提示，请提前完成任务。另有 20 次业务上游请求限额，含辅助请求，到达后返回 429。拨测与业务分开计数。
+- 看到 READY LIVE 后保留窗口。打开正常安装的 Ora，在项目中选择 **CodeAgent WSL → 部门托管模型（自动路由）**。已有 WSL1 插件可直接用。若首次安装，使用终端 ORA PLUGIN 行给出的 Windows 路径导入 CodeAgent-WSL.orax。
+- 以后直接双击解压目录中的 **start-gateway.cmd**（默认 WSL 发行版为原来的 Ubuntu），或运行 `bash gateway.sh start`。每次重启前先退出 Ora，以刷新临时访问令牌。只想在本地演练可执行 `bash gateway.sh local`，此模式不读 P45 模型凭据、不调用真实模型，监控历史独立。仅导出插件可执行 `bash gateway.sh export`。
+
+## 在 Windows 浏览器查看
+
+| 地址 | 用途 |
+| --- | --- |
+| [Grafana · 网关 SLA](http://127.0.0.1:3000/d/ora-wsl-sla/) | 本机只读，无需登录。自动配置数据源和中文看板 |
+| [Prometheus · 采集](http://127.0.0.1:9090/targets) | 检查 dept-gateway 的抓取状态 |
+| [Prometheus · 告警](http://127.0.0.1:9090/alerts) | 查看 7 项本地告警，无外发通知 |
+
+每 5 秒抓取和刷新。默认显示最近 30 分钟，业务指标使用 5 分钟滚动窗口。先看运行模式、指标采集、当前路由、最近一次拨测。在 Ora 发送一次任务后等两次刷新，再看有效请求、成功率、首输出时间 P95、输出速度、失败分类、Token 和写账情况。
+
+- 业务可用率按成功次数除以成功与上游失败次数之和计算。主动拨测、客户端取消和网关排除的请求不计入。没有样本时保持空白或显示无样本。直方图分位数是估计值，小样本请结合平均值。重启边界附近的数据受抓取时间影响。单机短窗口用于排查，长期 SLA 需要持续采集。
+- 指标采集正常只表示采集链路通畅。上游 HTTP 200 也可能缺少及时有效的输出，需检查最近一次拨测。若显示降级，暂停业务请求，检查告警和恢复情况。本机环境不能据此确认公司路由实际可用。业务、拨测 Token 分列，用量结算以账本为准。
+- 仅在回环地址提供监控，本机其他用户也可能查看指标。监控历史在 `~/.local/share/ora-2076-wsl2/{live,local}`，Prometheus 设置保留 7 天、512 MB。原网关在 `~/.local/share/ora-2076-wsl1`。本机管理和转发端口 26430、26431、26433、26434 需要空闲。Grafana 或 Prometheus 端口冲突可运行 `ORA_GRAFANA_PORT=26400 ORA_PROM_PORT=26490 bash gateway.sh start`，按终端输出的地址访问。
+
+## 停止和回传
+
+最后一次回复后留约 30 秒等用量上报。退出 Ora，在网关窗口按 Ctrl+C，等 STOPPED。脚本关闭本轮启动的服务，清理临时连接配置，保留历史。只需回传解压目录中的 `return-2076WSL2-*.txt` 两行摘要。不要发送原日志、项目内容、配置或密钥。
+
+- `MON live prom/graf/dash/rules/scrape=1/1/1/1/1` 表示本次已通过 Prometheus、Grafana、看板、规则与本轮抓取检查。
+- `probe=REAL/尝试次数/账本条数/HTTP成功数/鉴权失败数/最近状态/拨测Token`。最近状态 1 表示成功，0 表示未成功，短横线表示尚无结果。selected 不含拨测。
+- 仅看监控而没在 Ora 发请求时，可能出现 NO_POLICY 或 NO_MODEL。NO_USAGE 表示未收到插件用量。多轮 AGGREGATE 仅用于观察总量。
+
+## 公司网络不能下载监控组件时
+
+可通过获准的渠道取得下面两份原包。将文件原样放进解压目录新建的 `vendor/`，不用解压，重新运行 `bash gateway.sh start`。脚本使用相同的校验值。
+
+- [prometheus-3.13.7.linux-amd64.tar.gz](https://github.com/prometheus/prometheus/releases/download/v3.13.7/prometheus-3.13.7.linux-amd64.tar.gz) · SHA-256 `69b8fa6c5edd912da5f5ad1d8a89520c325cd859a0838b30bf98621e593dac89`
+- [grafana_13.4.1_50820429376_linux_amd64.tar.gz](https://dl.grafana.com/grafana/release/13.4.1/grafana_13.4.1_50820429376_linux_amd64.tar.gz) · SHA-256 `b5b19a018c5cd20bb94b6fdbe248a1572a04a51b060e9cf4ee16275ccc8f32ba`

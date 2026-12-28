@@ -1,4 +1,4 @@
-# CodeAgent WSL2 · 网关统一降级与插件自主降级，复用 P45 监控
+# CodeAgent WSL2 · 连续运行，双降级与 P45 监控
 
 适用于已经跑通 WSL1 的 Windows x64、Ubuntu WSL2 和普通安装版 Ora。沿用原来的插件、账本、P45 包密钥和本机用户的 DPAPI 配置。无需 Docker、sudo 或手工导入监控配置。网关以本机测试身份记账，只供单机联调。请不要将端口转发给其他人。
 
@@ -8,11 +8,11 @@
 
 ```bash
 cd "$(git rev-parse --show-toplevel)" &&
-git -c http.version=HTTP/1.1 fetch --no-tags origin refs/heads/codex/2076-wsl-ora2-fallback &&
-out=$(mktemp -d ./ora-wsl2-fallback-XXXXXX) &&
+git -c http.version=HTTP/1.1 fetch --no-tags origin refs/heads/codex/2076-wsl-ora2-continuous &&
+out=$(mktemp -d ./ora-wsl2-continuous-XXXXXX) &&
 git show FETCH_HEAD:Ora-2076-WSL2.zip > "$out/kit.zip" &&
 cd "$out" &&
-echo '686e7bb3af161ef0f11b2dd11c000fb2b38e21b65248371868a54f1bcd3cd799  kit.zip' | sha256sum -c - &&
+echo 'c4c61f8f844b30b419ef070a69d7e9ad8d6e85ce6d341e6ae355e4c58d914959  kit.zip' | sha256sum -c - &&
 python3 -m zipfile -e kit.zip . &&
 wslpath -w "$PWD" &&
 ORA_MONITOR_OFFLINE=1 bash gateway.sh start
@@ -22,13 +22,14 @@ ORA_MONITOR_OFFLINE=1 bash gateway.sh start
 - 脚本逐项检查 P45 安装目录 `~/.local/share/ora-p45-models/native` 下的 `.verified` 标记、可执行文件和 Grafana 资源。其次使用已装的 WSL2 组件，或从 `~/.cache/ora-p45-native` 中校验并解压 P45 原包到 WSL2。也支持下文的 vendor 原包。如果均不可用，启用禁止下载模式时会指出缺少哪一项。允许下载缺失组件时，在解压目录中执行 `bash gateway.sh start`。
 - 只借用程序文件。WSL2 独立启动进程，使用自己的看板、数据源、规则、日志和监控数据。P45 组件写入 `~/.local/share/ora-2076-wsl2/{live,local}/` 下的 `history-3.5.0` 和 `grafana-db-12.2.1`。不会写入 P45 历史，也不会用旧版程序打开此前新版 WSL2 的数据库，原有监控历史保留在原目录中。
 - **仅在确认本次授权范围与费用后输入 LIVE**。脚本沿用已批准的 P45 私有 HTTP 上游。WSL 到上游是明文 HTTP，密钥、项目提示、工具结果和上下文可能通过这段链路传输。仅使用已授权项目。无需输入或发送密钥。
-- 启动后网关立即主动拨测，随后每 20 秒一次，空闲也会发出。内容固定为 ping 和空操作工具定义，max_tokens 为 16，不附带项目内容。沿用同一模型和凭据，可能计费。每次启动最多 90 次拨测，约 30 分钟后整套服务自动停止，提前约 2 分钟提示，请提前完成任务。另有 20 次业务上游请求限额，含辅助请求，到达后返回 429。拨测与业务分开计数。
+- **启动脚本不限制业务请求次数、主动拨测次数或运行时长。** 网关启动时立即拨测，随后每 20 秒一次，空闲时每小时也会发出约 180 次请求，可能持续计费。拨测内容为 ping 和空操作工具定义，max_tokens 为 16，不附带项目内容。业务和拨测分别计数，上游服务自身的配额和限流仍然生效。
+- 结束使用后在网关窗口按 Ctrl+C，等到 STOPPED。原有本机临时证书仍有效 2 天，长期运行请在证书到期前退出 Ora，重启网关，再打开 Ora。
 - 看到 READY LIVE 后保留窗口。打开正常安装的 Ora，在项目中选择 **CodeAgent WSL → 部门托管模型（自动路由）**。已有 WSL1 插件可直接用。若首次安装，使用终端 ORA PLUGIN 行给出的 Windows 路径导入 CodeAgent-WSL.orax。
 - 以后直接双击解压目录中的 **start-gateway.cmd**（默认 WSL 发行版为原来的 Ubuntu），或运行 `bash gateway.sh start`。每次重启前先退出 Ora，以刷新临时访问令牌。只想在本地演练可执行 `bash gateway.sh local`，此模式不读 P45 模型凭据、不调用真实模型，监控历史独立。仅导出插件可执行 `bash gateway.sh export`。
 
 ## 确认降级策略
 
-输入 LIVE 前请确认项目也允许使用公司 W3。切换后项目上下文可能发往公司模型，符合条件的请求会自动重发一次。公司模型使用 CodeAgent 自身的登录和权限，可能产生用量，不受上面 20 次私有请求限额约束。脚本不修改或复制个人登录凭据。
+输入 LIVE 前请确认项目也允许使用公司 W3。切换后项目上下文可能发往公司模型，符合条件的请求会自动重发一次。公司模型使用 CodeAgent 自身的登录和权限，用量单独记录。脚本不修改或复制个人登录凭据。
 
 - `FALLBACK gateway=ON plugin=ON` 表示真实模式已核验网关下发的本地降级权限，备用模型为 `w3/GLM-5.3`。模拟模式保留 `plugin=OFF (mock)`。
 - `POLICY private` 是正常启动状态。单次 504、超时或连续服务故障可触发插件自主切换，网关全局路由仍可为 private。插件在约 3 分钟后重新按策略选路。涉及工具调用或无法确认取消的请求可能只切换而不重发，请确认任务执行情况。

@@ -1,4 +1,4 @@
-# CodeAgent WSL2 · 复用 P45 监控组件，一键启动网关和 SLA 看板
+# CodeAgent WSL2 · 网关统一降级与插件自主降级，复用 P45 监控
 
 适用于已经跑通 WSL1 的 Windows x64、Ubuntu WSL2 和普通安装版 Ora。沿用原来的插件、账本、P45 包密钥和本机用户的 DPAPI 配置。无需 Docker、sudo 或手工导入监控配置。网关以本机测试身份记账，只供单机联调。请不要将端口转发给其他人。
 
@@ -8,11 +8,11 @@
 
 ```bash
 cd "$(git rev-parse --show-toplevel)" &&
-git -c http.version=HTTP/1.1 fetch --no-tags origin refs/heads/codex/2076-wsl-ora2-p45 &&
-out=$(mktemp -d ./ora-wsl2-p45-XXXXXX) &&
+git -c http.version=HTTP/1.1 fetch --no-tags origin refs/heads/codex/2076-wsl-ora2-fallback &&
+out=$(mktemp -d ./ora-wsl2-fallback-XXXXXX) &&
 git show FETCH_HEAD:Ora-2076-WSL2.zip > "$out/kit.zip" &&
 cd "$out" &&
-echo '0476063e6f4b34eab3a00a20ae7b3923556635be852a59e3219a7159592014c8  kit.zip' | sha256sum -c - &&
+echo '686e7bb3af161ef0f11b2dd11c000fb2b38e21b65248371868a54f1bcd3cd799  kit.zip' | sha256sum -c - &&
 python3 -m zipfile -e kit.zip . &&
 wslpath -w "$PWD" &&
 ORA_MONITOR_OFFLINE=1 bash gateway.sh start
@@ -26,6 +26,14 @@ ORA_MONITOR_OFFLINE=1 bash gateway.sh start
 - 看到 READY LIVE 后保留窗口。打开正常安装的 Ora，在项目中选择 **CodeAgent WSL → 部门托管模型（自动路由）**。已有 WSL1 插件可直接用。若首次安装，使用终端 ORA PLUGIN 行给出的 Windows 路径导入 CodeAgent-WSL.orax。
 - 以后直接双击解压目录中的 **start-gateway.cmd**（默认 WSL 发行版为原来的 Ubuntu），或运行 `bash gateway.sh start`。每次重启前先退出 Ora，以刷新临时访问令牌。只想在本地演练可执行 `bash gateway.sh local`，此模式不读 P45 模型凭据、不调用真实模型，监控历史独立。仅导出插件可执行 `bash gateway.sh export`。
 
+## 确认降级策略
+
+输入 LIVE 前请确认项目也允许使用公司 W3。切换后项目上下文可能发往公司模型，符合条件的请求会自动重发一次。公司模型使用 CodeAgent 自身的登录和权限，可能产生用量，不受上面 20 次私有请求限额约束。脚本不修改或复制个人登录凭据。
+
+- `FALLBACK gateway=ON plugin=ON` 表示真实模式已核验网关下发的本地降级权限，备用模型为 `w3/GLM-5.3`。模拟模式保留 `plugin=OFF (mock)`。
+- `POLICY private` 是正常启动状态。单次 504、超时或连续服务故障可触发插件自主切换，网关全局路由仍可为 private。插件在约 3 分钟后重新按策略选路。涉及工具调用或无法确认取消的请求可能只切换而不重发，请确认任务执行情况。
+- `POLICY company` 表示网关统一切换。网关仍按原有业务 SLA 和主动拨测规则判断降级与恢复。W3 模型是否能实际响应取决于公司机的 CodeAgent 会话登录和模型权限。
+
 ## 在 Windows 浏览器查看
 
 | 地址 | 用途 |
@@ -37,7 +45,7 @@ ORA_MONITOR_OFFLINE=1 bash gateway.sh start
 每 5 秒抓取和刷新。默认显示最近 30 分钟，业务指标使用 5 分钟滚动窗口。先看运行模式、指标采集、当前路由、最近一次拨测。在 Ora 发送一次任务后等两次刷新，再看有效请求、成功率、首输出时间 P95、输出速度、失败分类、Token 和写账情况。
 
 - 业务可用率按成功次数除以成功与上游失败次数之和计算。主动拨测、客户端取消和网关排除的请求不计入。没有样本时保持空白或显示无样本。直方图分位数是估计值，小样本请结合平均值。重启边界附近的数据受抓取时间影响。单机短窗口用于排查，长期 SLA 需要持续采集。
-- 指标采集正常只表示采集链路通畅。上游 HTTP 200 也可能缺少及时有效的输出，需检查最近一次拨测。若显示降级，暂停业务请求，检查告警和恢复情况。本机环境不能据此确认公司路由实际可用。业务、拨测 Token 分列，用量结算以账本为准。
+- 看板显示网关全局路由，单个插件自主切换时看板可以仍为私有。指标采集正常只表示采集链路通畅。上游 HTTP 200 也可能缺少及时有效的输出，需检查最近一次拨测。业务、拨测 Token 分列，用量结算以账本为准。
 - 仅在回环地址提供监控，本机其他用户也可能查看指标。监控历史在 `~/.local/share/ora-2076-wsl2/{live,local}`，Prometheus 设置保留 7 天、512 MB。原网关在 `~/.local/share/ora-2076-wsl1`。本机管理和转发端口 26430、26431、26433、26434 需要空闲。Grafana 或 Prometheus 端口冲突可运行 `ORA_GRAFANA_PORT=26400 ORA_PROM_PORT=26490 bash gateway.sh start`，按终端输出的地址访问。
 
 ## 停止和回传
@@ -46,6 +54,7 @@ ORA_MONITOR_OFFLINE=1 bash gateway.sh start
 
 - `MON live prom/graf/dash/rules/scrape=1/1/1/1/1` 表示本次已通过 Prometheus、Grafana、看板、规则与本轮抓取检查。`src=P45/P45` 分别表示 Prometheus 和 Grafana 来自 P45 安装目录。`P45-cache` 表示使用旧版归档恢复的组件，`WSL2` 表示使用新版组件。
 - `probe=REAL/尝试次数/账本条数/HTTP成功数/鉴权失败数/最近状态/拨测Token`。最近状态 1 表示成功，0 表示未成功，短横线表示尚无结果。selected 不含拨测。
+- `fb=启动切换/已重发/未重发/被拒绝` 统计本次收到的插件事件。启动切换不能证明 W3 已成功响应。查看 `reqG/P/W` 和 `usageG/P/W` 的第三项了解 W3 上报，`match=W3_ONLY` 表示只有公司模型上报。私有请求发生错误仍会保留 REVIEW 和异常原因，即使后续 W3 成功也请一起检查。
 - 仅看监控而没在 Ora 发请求时，可能出现 NO_POLICY 或 NO_MODEL。NO_USAGE 表示未收到插件用量。多轮 AGGREGATE 仅用于观察总量。
 
 ## 公司网络不能下载监控组件时

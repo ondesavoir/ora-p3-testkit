@@ -1,4 +1,4 @@
-# CodeAgent WSL2 · 一键启动网关和 SLA 看板
+# CodeAgent WSL2 · 复用 P45 监控组件，一键启动网关和 SLA 看板
 
 适用于已经跑通 WSL1 的 Windows x64、Ubuntu WSL2 和普通安装版 Ora。沿用原来的插件、账本、P45 包密钥和本机用户的 DPAPI 配置。无需 Docker、sudo 或手工导入监控配置。网关以本机测试身份记账，只供单机联调。请不要将端口转发给其他人。
 
@@ -8,17 +8,19 @@
 
 ```bash
 cd "$(git rev-parse --show-toplevel)" &&
-git -c http.version=HTTP/1.1 fetch --no-tags origin refs/heads/codex/2076-wsl-ora2 &&
-out=$(mktemp -d ./ora-wsl2-XXXXXX) &&
+git -c http.version=HTTP/1.1 fetch --no-tags origin refs/heads/codex/2076-wsl-ora2-p45 &&
+out=$(mktemp -d ./ora-wsl2-p45-XXXXXX) &&
 git show FETCH_HEAD:Ora-2076-WSL2.zip > "$out/kit.zip" &&
 cd "$out" &&
-echo 'c7a0051381fc0396908b5fe2531e1a6a17c784e739d6503c3c5697bfb2b1a694  kit.zip' | sha256sum -c - &&
+echo '0476063e6f4b34eab3a00a20ae7b3923556635be852a59e3219a7159592014c8  kit.zip' | sha256sum -c - &&
 python3 -m zipfile -e kit.zip . &&
 wslpath -w "$PWD" &&
-bash gateway.sh start
+ORA_MONITOR_OFFLINE=1 bash gateway.sh start
 ```
 
-- 记下输出的解压目录。第一次会从官方 HTTPS 地址下载 Linux x86_64 监控组件，合计约 600 MB，校验 SHA-256 后安装到 WSL 的用户目录。建议预留 4 GB 可用空间。中断时可在解压目录重试。安装成功后复用本机组件。
+- 记下输出的解压目录。看到 `REUSE P45 prometheus 3.5.0` 和 `REUSE P45 grafana 12.2.1` 即表示两项直接复用。无需先启动 P45。上面的命令禁止额外下载监控组件，网关仍可在确认后访问真实模型。
+- 脚本逐项检查 P45 安装目录 `~/.local/share/ora-p45-models/native` 下的 `.verified` 标记、可执行文件和 Grafana 资源。其次使用已装的 WSL2 组件，或从 `~/.cache/ora-p45-native` 中校验并解压 P45 原包到 WSL2。也支持下文的 vendor 原包。如果均不可用，启用禁止下载模式时会指出缺少哪一项。允许下载缺失组件时，在解压目录中执行 `bash gateway.sh start`。
+- 只借用程序文件。WSL2 独立启动进程，使用自己的看板、数据源、规则、日志和监控数据。P45 组件写入 `~/.local/share/ora-2076-wsl2/{live,local}/` 下的 `history-3.5.0` 和 `grafana-db-12.2.1`。不会写入 P45 历史，也不会用旧版程序打开此前新版 WSL2 的数据库，原有监控历史保留在原目录中。
 - **仅在确认本次授权范围与费用后输入 LIVE**。脚本沿用已批准的 P45 私有 HTTP 上游。WSL 到上游是明文 HTTP，密钥、项目提示、工具结果和上下文可能通过这段链路传输。仅使用已授权项目。无需输入或发送密钥。
 - 启动后网关立即主动拨测，随后每 20 秒一次，空闲也会发出。内容固定为 ping 和空操作工具定义，max_tokens 为 16，不附带项目内容。沿用同一模型和凭据，可能计费。每次启动最多 90 次拨测，约 30 分钟后整套服务自动停止，提前约 2 分钟提示，请提前完成任务。另有 20 次业务上游请求限额，含辅助请求，到达后返回 429。拨测与业务分开计数。
 - 看到 READY LIVE 后保留窗口。打开正常安装的 Ora，在项目中选择 **CodeAgent WSL → 部门托管模型（自动路由）**。已有 WSL1 插件可直接用。若首次安装，使用终端 ORA PLUGIN 行给出的 Windows 路径导入 CodeAgent-WSL.orax。
@@ -42,7 +44,7 @@ bash gateway.sh start
 
 最后一次回复后留约 30 秒等用量上报。退出 Ora，在网关窗口按 Ctrl+C，等 STOPPED。脚本关闭本轮启动的服务，清理临时连接配置，保留历史。只需回传解压目录中的 `return-2076WSL2-*.txt` 两行摘要。不要发送原日志、项目内容、配置或密钥。
 
-- `MON live prom/graf/dash/rules/scrape=1/1/1/1/1` 表示本次已通过 Prometheus、Grafana、看板、规则与本轮抓取检查。
+- `MON live prom/graf/dash/rules/scrape=1/1/1/1/1` 表示本次已通过 Prometheus、Grafana、看板、规则与本轮抓取检查。`src=P45/P45` 分别表示 Prometheus 和 Grafana 来自 P45 安装目录。`P45-cache` 表示使用旧版归档恢复的组件，`WSL2` 表示使用新版组件。
 - `probe=REAL/尝试次数/账本条数/HTTP成功数/鉴权失败数/最近状态/拨测Token`。最近状态 1 表示成功，0 表示未成功，短横线表示尚无结果。selected 不含拨测。
 - 仅看监控而没在 Ora 发请求时，可能出现 NO_POLICY 或 NO_MODEL。NO_USAGE 表示未收到插件用量。多轮 AGGREGATE 仅用于观察总量。
 

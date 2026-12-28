@@ -12,7 +12,7 @@ git -c http.version=HTTP/1.1 fetch --no-tags origin refs/heads/codex/2076-wsl-or
 out=$(mktemp -d ./ora-wsl2-XXXXXX) &&
 git show FETCH_HEAD:Ora-2076-WSL2.zip > "$out/kit.zip" &&
 cd "$out" &&
-echo '22b5dfc7c38dc9eb57e108399a06e00322ed355bea2b66dd214073ee5332fd86  kit.zip' | sha256sum -c - &&
+echo 'c7a0051381fc0396908b5fe2531e1a6a17c784e739d6503c3c5697bfb2b1a694  kit.zip' | sha256sum -c - &&
 python3 -m zipfile -e kit.zip . &&
 wslpath -w "$PWD" &&
 bash gateway.sh start

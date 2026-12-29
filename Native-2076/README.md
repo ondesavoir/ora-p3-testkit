@@ -1,6 +1,17 @@
-# 0.8.2 离线交付
+# 0.8.2 离线交付与 0.8.3-rc.1 插件验证
 
 这个目录独立于仓库根目录的测试工具。使用 Node.js 22+，无需 npm install 或 Git LFS。还原后先看输出目录里的 README.md。Linux 服务器本身无需安装 Node.js，可以在有密钥的电脑上还原，再单独传输所需文件。
+
+## 只验证 Windows 插件 0.8.3-rc.1
+
+已经在 `codex/2076-native-082` 分支的用户，在仓库根目录执行以下命令。首次获取见下节。密钥仍用上次的 P4.5 本地文件。
+
+```powershell
+git pull --ff-only
+node ./Native-2076/restore.mjs --only rc
+```
+
+默认输出到用户主目录下的 `Ora-2076-083-rc1`。在 Ora Desktop 里从本地安装 `ora-space.codeagent-v0.8.3-rc.1.orax`。按还原目录里的 README.md 验证。该版本与 0.8.2 使用同一个插件标识，安装会替换原插件。请保留 0.8.2 用于回退。无需重新部署 Linux 服务。
 
 ## 获取独立分支
 
@@ -33,9 +44,10 @@ node restore.mjs --key /path/to/p45-30.key --out /path/to/new-delivery
 
 | 可选开关 | 还原内容 |
 |---|---|
-| `--only desktop` | 插件、对应校验文件与使用手册 |
+| `--only rc` | 0.8.3-rc.1 插件、对应校验文件与验证说明 |
+| `--only desktop` | 0.8.2 插件、对应校验文件与使用手册 |
 | `--only linux` | x86_64 systemd 离线部署归档、对应校验文件与使用手册 |
 | `--only build` | 构建复验脚本和手册。服务器复验还需部署归档 |
-| 不加开关 | 全部 12 个文件 |
+| 不加开关或 `--only all` | 0.8.2 原有的 12 个文件。候选插件单独还原 |
 
 分卷是单独认证的 AES-256-GCM 密文。工具会核对密文 SHA256、认证信息及还原后每个文件的长度与 SHA256。中断或校验失败时不会产出可误用的完整目录。如需在 Linux 上独立检查分卷，在此目录执行 `sha256sum -c SHA256SUMS`。无需手动拼接或解压分卷。

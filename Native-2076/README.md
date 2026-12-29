@@ -1,0 +1,41 @@
+# 0.8.2 离线交付
+
+这个目录独立于仓库根目录的测试工具。使用 Node.js 22+，无需 npm install 或 Git LFS。还原后先看输出目录里的 README.md。Linux 服务器本身无需安装 Node.js，可以在有密钥的电脑上还原，再单独传输所需文件。
+
+## 获取独立分支
+
+```bash
+git clone --depth 1 --single-branch --branch codex/2076-native-082 https://github.com/ondesavoir/ora-p3-testkit.git ora-2076-082
+cd ora-2076-082/Native-2076
+```
+
+已有工作区可另建目录，保留当前分支和未提交文件。
+
+```bash
+git fetch --no-tags origin refs/heads/codex/2076-native-082
+git worktree add --detach ../ora-2076-082 FETCH_HEAD
+cd ../ora-2076-082/Native-2076
+```
+
+## 还原
+
+执行前请与发行人核对分支提交。密钥沿用 P4.5 的 32 字节本地密钥文件，文件内容为 64 个十六进制字符。工具默认在当前用户主目录查找 `p45-30.key` 或 `pa45-30.key`。如果位于其他位置，请用 `--key` 提供本地文件路径。请勿通过命令行传入密钥内容。不要上传密钥、还原后的文件或运行配置。
+
+```bash
+node restore.mjs
+```
+
+默认还原至主目录下全新的 `Ora-2076-082` 文件夹。指定密钥和输出目录时需保证父目录已存在，输出目录尚未创建。请使用仓库之外的受控目录。
+
+```bash
+node restore.mjs --key /path/to/p45-30.key --out /path/to/new-delivery
+```
+
+| 可选开关 | 还原内容 |
+|---|---|
+| `--only desktop` | 插件、对应校验文件与使用手册 |
+| `--only linux` | x86_64 systemd 离线部署归档、对应校验文件与使用手册 |
+| `--only build` | 构建复验脚本和手册。服务器复验还需部署归档 |
+| 不加开关 | 全部 12 个文件 |
+
+分卷是单独认证的 AES-256-GCM 密文。工具会核对密文 SHA256、认证信息及还原后每个文件的长度与 SHA256。中断或校验失败时不会产出可误用的完整目录。如需在 Linux 上独立检查分卷，在此目录执行 `sha256sum -c SHA256SUMS`。无需手动拼接或解压分卷。

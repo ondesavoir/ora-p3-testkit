@@ -1,0 +1,8 @@
+*
+!.gitattributes
+!.gitignore
+!README.md
+!SHA256SUMS
+!restore.mjs
+!parts/
+!parts/*.enc

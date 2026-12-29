@@ -1,8 +1,19 @@
-# 0.8.2 离线交付与 0.8.3-rc.1 插件验证
+# CodeAgent 0.8.3 正式插件与 0.8.2 离线网关
 
 这个目录独立于仓库根目录的测试工具。使用 Node.js 22+，无需 npm install 或 Git LFS。还原后先看输出目录里的 README.md。Linux 服务器本身无需安装 Node.js，可以在有密钥的电脑上还原，再单独传输所需文件。
 
-## 只验证 Windows 插件 0.8.3-rc.1
+## 获取 Windows 正式插件 0.8.3
+
+已在 `codex/2076-native-082` 分支时，从仓库根目录执行下面两条命令。首次下载请先按下文获取独立分支，在 `Native-2076` 目录运行 `node restore.mjs --only stable`。
+
+```powershell
+git pull --ff-only
+node ./Native-2076/restore.mjs --only stable
+```
+
+默认还原到用户主目录的 `Ora-2076-083`。在 Ora Desktop 从本地安装 `ora-space.codeagent-v0.8.3.orax`，从托盘完全退出后双击桌面图标启动。该版本会替换同标识的 0.8.2 或 0.8.3-rc.1。无需重新部署 Linux 服务。请勿把密钥随安装包分发。
+
+## 保留版本 0.8.3-rc.1
 
 已经在 `codex/2076-native-082` 分支的用户，在仓库根目录执行以下命令。首次获取见下节。密钥仍用上次的 P4.5 本地文件。
 
@@ -36,7 +47,7 @@ cd ../ora-2076-082/Native-2076
 node restore.mjs
 ```
 
-默认还原至主目录下全新的 `Ora-2076-082` 文件夹。指定密钥和输出目录时需保证父目录已存在，输出目录尚未创建。请使用仓库之外的受控目录。
+不带开关时仍将原始 0.8.2 交付还原至主目录下全新的 `Ora-2076-082` 文件夹。指定密钥和输出目录时需保证父目录已存在，输出目录尚未创建。请使用仓库之外的受控目录。
 
 ```bash
 node restore.mjs --key /path/to/p45-30.key --out /path/to/new-delivery
@@ -44,10 +55,11 @@ node restore.mjs --key /path/to/p45-30.key --out /path/to/new-delivery
 
 | 可选开关 | 还原内容 |
 |---|---|
+| `--only stable` | 0.8.3 正式插件、对应校验文件与安装说明 |
 | `--only rc` | 0.8.3-rc.1 插件、对应校验文件与验证说明 |
 | `--only desktop` | 0.8.2 插件、对应校验文件与使用手册 |
 | `--only linux` | x86_64 systemd 离线部署归档、对应校验文件与使用手册 |
 | `--only build` | 构建复验脚本和手册。服务器复验还需部署归档 |
-| 不加开关或 `--only all` | 0.8.2 原有的 12 个文件。候选插件单独还原 |
+| 不加开关或 `--only all` | 0.8.2 原有的 12 个文件。0.8.3 正式插件和候选插件各自单独还原 |
 
 分卷是单独认证的 AES-256-GCM 密文。工具会核对密文 SHA256、认证信息及还原后每个文件的长度与 SHA256。中断或校验失败时不会产出可误用的完整目录。如需在 Linux 上独立检查分卷，在此目录执行 `sha256sum -c SHA256SUMS`。无需手动拼接或解压分卷。

@@ -18,12 +18,15 @@ function arg(name, fallback) {
 function run() {
   const home = os.homedir();
   const mode = arg('--only', 'all');
-  const rc = mode === 'rc';
-  const context = rc ? 'ora-p3-testkit/2076/native-083-rc1/v1/' : 'ora-p3-testkit/2076/native-082/v1/';
-  const output = path.resolve(arg('--out', path.join(home, rc ? 'Ora-2076-083-rc1' : 'Ora-2076-082')));
+  // Keep the original all/desktop/linux/build delivery pinned to 0.8.2.
+  const [version, manifestName] = mode === 'stable' ? ['083', 'stable-index.enc']
+    : mode === 'rc' ? ['083-rc1', 'rc-index.enc']
+    : ['082', 'index.enc'];
+  const context = `ora-p3-testkit/2076/native-${version}/v1/`;
+  const output = path.resolve(arg('--out', path.join(home, 'Ora-2076-' + version)));
   const keyPath = arg('--key', ['p45-30.key', 'pa45-30.key'].map(n => path.join(home,n)).find(p => fs.existsSync(p)));
-  ensure(!opts.length && ['all','desktop','linux','build','rc'].includes(mode),
-    'node restore.mjs [--key KEY_FILE] [--out NEW_DIR] [--only desktop|linux|build|all|rc]');
+  ensure(!opts.length && ['all','desktop','linux','build','rc','stable'].includes(mode),
+    'node restore.mjs [--key KEY_FILE] [--out NEW_DIR] [--only stable|rc|desktop|linux|build|all]');
   ensure(keyPath && fs.existsSync(keyPath), '找不到 P4.5 密钥。请用 --key 指定本机密钥文件的路径。');
   ensure(!fs.existsSync(output), '目标已存在，请改用 --out 指定一个新目录。');
   const hex = fs.readFileSync(keyPath,'utf8').trim();
@@ -47,7 +50,7 @@ function run() {
     try { return Buffer.concat([block,dec.final()]); }
     catch { throw Error('密钥不匹配或内容认证失败。'); }
   };
-  const manifest = JSON.parse(open(rc ? 'rc-index.enc' : 'index.enc').toString('utf8'));
+  const manifest = JSON.parse(open(manifestName).toString('utf8'));
   ensure(manifest.version === 1 && Array.isArray(manifest.files), '无法识别发行清单。');
   const files = manifest.files.filter(f => mode === 'all' || f.group === mode || f.group === 'docs');
   ensure(files.some(f => f.group !== 'docs'), '找不到所选交付内容。');

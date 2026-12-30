@@ -19,14 +19,15 @@ function run() {
   const home = os.homedir();
   const mode = arg('--only', 'all');
   // Keep the original all/desktop/linux/build delivery pinned to 0.8.2.
-  const [version, manifestName] = mode === 'stable' ? ['083', 'stable-index.enc']
+  const [version, manifestName] = mode === 'full' ? ['084', 'full-index.enc']
+    : mode === 'stable' ? ['083', 'stable-index.enc']
     : mode === 'rc' ? ['083-rc1', 'rc-index.enc']
     : ['082', 'index.enc'];
   const context = `ora-p3-testkit/2076/native-${version}/v1/`;
   const output = path.resolve(arg('--out', path.join(home, 'Ora-2076-' + version)));
   const keyPath = arg('--key', ['p45-30.key', 'pa45-30.key'].map(n => path.join(home,n)).find(p => fs.existsSync(p)));
-  ensure(!opts.length && ['all','desktop','linux','build','rc','stable'].includes(mode),
-    'node restore.mjs [--key KEY_FILE] [--out NEW_DIR] [--only stable|rc|desktop|linux|build|all]');
+  ensure(!opts.length && ['all','desktop','linux','build','rc','stable','full'].includes(mode),
+    'node restore.mjs [--key KEY_FILE] [--out NEW_DIR] [--only full|stable|rc|desktop|linux|build|all]');
   ensure(keyPath && fs.existsSync(keyPath), '找不到 P4.5 密钥。请用 --key 指定本机密钥文件的路径。');
   ensure(!fs.existsSync(output), '目标已存在，请改用 --out 指定一个新目录。');
   const hex = fs.readFileSync(keyPath,'utf8').trim();
@@ -41,7 +42,9 @@ function run() {
     ensure(index.has(name), '缺少分卷记录 ' + name);
     const data = fs.readFileSync(path.join(base,'parts',name));
     ensure(data.length >= 44 && sha(data) === index.get(name), '分卷校验失败 ' + name);
-    const aad = Buffer.from(context + name);
+    // The authenticated 0.8.4 manifest reuses the exact original runtime blocks.
+    const shared = mode === 'full' && /^linux-03-\d{3}\.enc$/.test(name);
+    const aad = Buffer.from((shared ? 'ora-p3-testkit/2076/native-082/v1/' : context) + name);
     const key = hkdfSync('sha256',Buffer.from(hex,'hex'),data.subarray(0,16),aad,32);
     const dec = createDecipheriv('aes-256-gcm', key, data.subarray(16,28));
     dec.setAAD(aad);

@@ -1,8 +1,21 @@
-# CodeAgent 0.8.3 正式插件与 0.8.2 离线网关
+# CodeAgent 0.8.4 和 Linux 完整版网关
 
 这个目录独立于仓库根目录的测试工具。使用 Node.js 22+，无需 npm install 或 Git LFS。还原后先看输出目录里的 README.md。Linux 服务器本身无需安装 Node.js，可以在有密钥的电脑上还原，再单独传输所需文件。
 
-## 获取 Windows 正式插件 0.8.3
+## 获取 0.8.4 完整版
+
+在 `codex/2076-native-082` 分支的仓库根目录执行以下命令。
+
+```powershell
+git pull --ff-only
+node ./Native-2076/restore.mjs --only full
+```
+
+默认目录为用户主目录下的 `Ora-2076-084`。本次交付包含插件、单个 Linux 完整归档、两个摘要、Windows 注册脚本和升级说明。沿用上次的本地解包密钥。全量归档复用此前的运行时分卷，请保留整个 Native-2076 目录。
+
+先查看还原目录中的 README.md。已有 0.8.2 服务使用 `deploy.sh preflight` 和 `deploy.sh upgrade`。升级时需安排停机并同步更换员工插件，每台电脑需单独注册。新版本默认允许本地降级。旧开关的含义保持不变。
+
+## 保留版本 0.8.3
 
 已在 `codex/2076-native-082` 分支时，从仓库根目录执行下面两条命令。首次下载请先按下文获取独立分支，在 `Native-2076` 目录运行 `node restore.mjs --only stable`。
 
@@ -55,6 +68,7 @@ node restore.mjs --key /path/to/p45-30.key --out /path/to/new-delivery
 
 | 可选开关 | 还原内容 |
 |---|---|
+| `--only full` | 0.8.4 插件、完整版 Linux 归档、校验文件、注册脚本和升级手册 |
 | `--only stable` | 0.8.3 正式插件、对应校验文件与安装说明 |
 | `--only rc` | 0.8.3-rc.1 插件、对应校验文件与验证说明 |
 | `--only desktop` | 0.8.2 插件、对应校验文件与使用手册 |
